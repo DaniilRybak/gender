@@ -1,0 +1,14 @@
+mode: set
+jetson-chick-sexing/internal/config/config.go:14.37,16.16 2 1
+jetson-chick-sexing/internal/config/config.go:16.16,18.3 1 1
+jetson-chick-sexing/internal/config/config.go:19.2,20.51 2 1
+jetson-chick-sexing/internal/config/config.go:20.51,22.3 1 1
+jetson-chick-sexing/internal/config/config.go:23.2,23.18 1 1
+jetson-chick-sexing/internal/config/config.go:27.37,29.16 2 1
+jetson-chick-sexing/internal/config/config.go:29.16,31.3 1 1
+jetson-chick-sexing/internal/config/config.go:32.2,32.45 1 1
+jetson-chick-sexing/internal/config/config.go:36.36,38.16 2 1
+jetson-chick-sexing/internal/config/config.go:38.16,40.3 1 1
+jetson-chick-sexing/internal/config/config.go:43.2,51.34 2 1
+jetson-chick-sexing/internal/config/config.go:51.35,52.3 0 1
+jetson-chick-sexing/internal/config/config.go:54.2,54.17 1 1
