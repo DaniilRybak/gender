@@ -10,7 +10,7 @@ import (
 var configPath = "config.json"
 var jsonMarshalIndent = json.MarshalIndent
 
-// Load — читает конфиг из файла. Если ошибка — возвращает её.
+// Load — загружает конфиг из файла
 func Load() (*domain.Config, error) {
 	data, err := os.ReadFile(configPath)
 	if err != nil {
@@ -25,11 +25,20 @@ func Load() (*domain.Config, error) {
 
 // Save — сохраняет конфиг в файл
 func Save(cfg *domain.Config) error {
+	return SaveAtomic(cfg)
+}
+
+// SaveAtomic writes config to a temp file and renames it to ensure atomic update
+func SaveAtomic(cfg *domain.Config) error {
 	data, err := jsonMarshalIndent(cfg, "", "    ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(configPath, data, 0644)
+	tmp := configPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, configPath)
 }
 
 // Get — главная функция. Пытается загрузить, если не получается — создаёт дефолтный.

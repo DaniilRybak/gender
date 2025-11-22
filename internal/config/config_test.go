@@ -111,3 +111,54 @@ func TestSave_MarshalFails_ReturnsError(t *testing.T) {
 	err := Save(&domain.Config{SocketHost: "x"})
 	require.Error(t, err)
 }
+
+func TestConfig_AddressAndValidate(t *testing.T) {
+	cfg := &domain.Config{SocketHost: "1.2.3.4", SocketPort: 1234, DBPath: "db.sqlite"}
+	require.NoError(t, cfg.Validate())
+	assert.Equal(t, "1.2.3.4:1234", cfg.Address())
+
+	bad := &domain.Config{SocketHost: "", SocketPort: -1, DBPath: ""}
+	require.Error(t, bad.Validate())
+}
+
+func TestSaveAtomic_WritesAtomically(t *testing.T) {
+	os.Remove("config.json")
+
+	cfg := &domain.Config{SocketHost: "8.8.8.8", SocketPort: 3333, DBPath: "db.sqlite"}
+	require.NoError(t, SaveAtomic(cfg))
+
+	// load back and verify
+	loaded, err := Load()
+	require.NoError(t, err)
+	assert.Equal(t, 3333, loaded.SocketPort)
+
+	// ensure tmp file not left
+	_, err = os.Stat("config.json.tmp")
+	assert.True(t, os.IsNotExist(err))
+
+	os.Remove("config.json")
+}
+
+func TestSaveAtomic_WriteFileError(t *testing.T) {
+	// create a regular file and use it as a parent dir to force WriteFile to fail
+	_ = os.RemoveAll("parent")
+	// create a file named 'parent'
+	require.NoError(t, os.WriteFile("parent", []byte("file"), 0644))
+	oldPath := configPath
+	defer func() { configPath = oldPath; _ = os.Remove("parent") }()
+
+	configPath = "parent/config.json"
+	err := SaveAtomic(&domain.Config{SocketHost: "x", SocketPort: 1, DBPath: "db"})
+	require.Error(t, err)
+}
+
+func TestSaveAtomic_RenameError(t *testing.T) {
+	_ = os.RemoveAll("destdir")
+	require.NoError(t, os.MkdirAll("destdir", 0755))
+	oldPath := configPath
+	defer func() { configPath = oldPath; _ = os.RemoveAll("destdir") }()
+
+	configPath = "destdir"
+	err := SaveAtomic(&domain.Config{SocketHost: "x", SocketPort: 1, DBPath: "db"})
+	require.Error(t, err)
+}

@@ -1,0 +1,7 @@
+{
+    "socket_host": "x",
+    "socket_port": 1,
+    "db_path": "db",
+    "username": "",
+    "password_hash": ""
+}
