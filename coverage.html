@@ -1,0 +1,360 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>export: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">jetson-chick-sexing/internal/export/export.go (92.2%)</option>
+				
+				<option value="file1">jetson-chick-sexing/internal/export/socket.go (94.7%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package export
+
+import (
+        "bytes"
+        "encoding/csv"
+        "fmt"
+        "image"
+        _ "image/jpeg"
+        _ "image/png"
+        "io"
+        "os"
+        "strings"
+        "time"
+
+        "github.com/jung-kurt/gofpdf"
+)
+
+// Report represents a single prediction/report row that can be exported.
+type Report struct {
+        ID         string
+        Name       string
+        Gender     string
+        Confidence float64
+        Time       time.Time
+        // Evidence contains URLs to images or other artefacts that justify the prediction.
+        Evidence []string
+}
+
+// csvWrite is a package-level function variable to allow tests to stub
+// csv.Writer.Write behavior (e.g., to simulate errors).
+var csvWrite = func(w *csv.Writer, record []string) error <span class="cov8" title="1">{
+        return w.Write(record)
+}</span>
+
+// csvFlush isolates flush+error check to allow tests to simulate flush errors.
+var csvFlush = func(w *csv.Writer) error <span class="cov8" title="1">{
+        w.Flush()
+        return w.Error()
+}</span>
+
+// ExportCSV writes reports as CSV to provided writer. The format has header:
+// id,name,gender,confidence,time
+func ExportCSV(w io.Writer, reports []Report) error <span class="cov8" title="1">{
+        cw := csv.NewWriter(w)
+        defer cw.Flush()
+
+        header := []string{"id", "name", "gender", "confidence", "time", "evidence"}
+        if err := csvWrite(cw, header); err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("write header: %w", err)
+        }</span>
+        // flush header early so that failures during underlying writes are detected
+        <span class="cov8" title="1">if err := csvFlush(cw); err != nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("flush header: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">for _, r := range reports </span><span class="cov8" title="1">{
+                row := []string{
+                        r.ID,
+                        r.Name,
+                        r.Gender,
+                        fmt.Sprintf("%.4f", r.Confidence),
+                        r.Time.Format(time.RFC3339),
+                        strings.Join(r.Evidence, ";"),
+                }
+                if err := csvWrite(cw, row); err != nil </span><span class="cov0" title="0">{
+                        return fmt.Errorf("write row: %w", err)
+                }</span>
+                // allow detecting write errors that surface on flush
+                <span class="cov8" title="1">if err := csvFlush(cw); err != nil </span><span class="cov8" title="1">{
+                        return fmt.Errorf("flush row: %w", err)
+                }</span>
+        }
+
+        // csv.Writer uses buffered writing; Flush and check
+        <span class="cov8" title="1">if err := csvFlush(cw); err != nil </span><span class="cov0" title="0">{
+                return fmt.Errorf("flush: %w", err)
+        }</span>
+        <span class="cov8" title="1">return nil</span>
+}
+
+// ExportPDF writes a simple PDF table with the reports to the writer.
+// It produces a minimal readable PDF — tests will validate it starts with "%PDF".
+// Fetcher is a function that given an evidence identifier returns a ReadCloser with image bytes.
+// Implementations may open a local file, read from database, or perform network fetches —
+// but the export package itself does not perform HTTP requests by default.
+type Fetcher func(ref string) (io.ReadCloser, error)
+
+func ExportPDF(w io.Writer, reports []Report) error <span class="cov8" title="1">{
+        // default: no embedding, nil fetcher (uses file open)
+        return ExportPDFEmbed(w, reports, false, 0, nil)
+}</span>
+
+// ExportPDFEmbed writes a PDF report; if embedImages==true it will attempt to
+// fetch and embed up to maxPerReport images from Report.Evidence for each report.
+// If maxPerReport &lt;= 0, embed all evidence entries. If fetcher is nil, Report.Evidence
+// entries are interpreted as local file paths and opened with os.Open.
+func ExportPDFEmbed(w io.Writer, reports []Report, embedImages bool, maxPerReport int, fetcher Fetcher) error <span class="cov8" title="1">{
+        pdf := gofpdf.New("P", "mm", "A4", "")
+        pdf.SetTitle("Reports", false)
+        pdf.AddPage()
+        pdf.SetFont("Arial", "B", 14)
+        pdf.Cell(40, 10, "Reports")
+        pdf.Ln(12)
+
+        // Table header
+        pdf.SetFont("Arial", "B", 10)
+        pdf.CellFormat(30, 7, "ID", "1", 0, "L", false, 0, "")
+        pdf.CellFormat(50, 7, "Name", "1", 0, "L", false, 0, "")
+        pdf.CellFormat(30, 7, "Gender", "1", 0, "L", false, 0, "")
+        pdf.CellFormat(30, 7, "Confidence", "1", 0, "R", false, 0, "")
+        pdf.CellFormat(40, 7, "Time", "1", 0, "L", false, 0, "")
+        pdf.CellFormat(60, 7, "Evidence", "1", 0, "L", false, 0, "")
+        pdf.Ln(-1)
+
+        pdf.SetFont("Arial", "", 9)
+
+        // helper to fetch and register image, returns image name or empty on fail
+        fetchAndRegister := func(ref string, idx int) (string, error) </span><span class="cov8" title="1">{
+                var rc io.ReadCloser
+                var err error
+                if fetcher != nil </span><span class="cov8" title="1">{
+                        rc, err = fetcher(ref)
+                }</span> else<span class="cov8" title="1"> {
+                        // default: treat ref as local file path
+                        rc, err = os.Open(ref)
+                }</span>
+                <span class="cov8" title="1">if err != nil </span><span class="cov8" title="1">{
+                        return "", err
+                }</span>
+                <span class="cov8" title="1">defer rc.Close()
+                // read into buffer
+                buf := &amp;bytes.Buffer{}
+                _, err = io.Copy(buf, rc)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", err
+                }</span>
+                <span class="cov8" title="1">name := fmt.Sprintf("img_%d_%d", time.Now().UnixNano(), idx)
+                reader := bytes.NewReader(buf.Bytes())
+                // detect image format
+                _, format, err := image.DecodeConfig(bytes.NewReader(buf.Bytes()))
+                imgType := "JPG"
+                if err == nil </span><span class="cov8" title="1">{
+                        if format == "png" </span><span class="cov8" title="1">{
+                                imgType = "PNG"
+                        }</span> else<span class="cov0" title="0"> if format == "jpeg" </span><span class="cov0" title="0">{
+                                imgType = "JPG"
+                        }</span>
+                }
+                <span class="cov8" title="1">_ = pdf.RegisterImageOptionsReader(name, gofpdf.ImageOptions{ImageType: imgType}, reader)
+                return name, nil</span>
+        }
+
+        <span class="cov8" title="1">for ri, r := range reports </span><span class="cov8" title="1">{
+                // first, optionally embed images and create a short evidence text
+                evidenceText := strings.Join(r.Evidence, ";")
+                if embedImages &amp;&amp; len(r.Evidence) &gt; 0 </span><span class="cov8" title="1">{
+                        limit := maxPerReport
+                        if limit &lt;= 0 </span><span class="cov0" title="0">{
+                                limit = len(r.Evidence)
+                        }</span>
+                        <span class="cov8" title="1">for i, url := range r.Evidence </span><span class="cov8" title="1">{
+                                if i &gt;= limit </span><span class="cov8" title="1">{
+                                        break</span>
+                                }
+                                <span class="cov8" title="1">if name, err := fetchAndRegister(url, ri*100+i); err == nil &amp;&amp; name != "" </span><span class="cov8" title="1">{
+                                        // place image (best-effort); ignore placement errors
+                                        _ = pdf.RegisterImageOptionsReader(name, gofpdf.ImageOptions{ImageType: "JPG"}, bytes.NewReader([]byte{}))
+                                        pdf.ImageOptions(name, pdf.GetX(), pdf.GetY(), 15, 15, false, gofpdf.ImageOptions{}, 0, "")
+                                        pdf.SetX(pdf.GetX() + 16)
+                                }</span> else<span class="cov8" title="1"> {
+                                        _ = err
+                                }</span>
+                        }
+                        <span class="cov8" title="1">evidenceText = strings.Join(r.Evidence[:min(len(r.Evidence), maxPerReportOrLen(maxPerReport, len(r.Evidence)))], ";")</span>
+                }
+
+                <span class="cov8" title="1">pdf.CellFormat(30, 6, r.ID, "1", 0, "L", false, 0, "")
+                pdf.CellFormat(50, 6, r.Name, "1", 0, "L", false, 0, "")
+                pdf.CellFormat(30, 6, r.Gender, "1", 0, "L", false, 0, "")
+                pdf.CellFormat(30, 6, fmt.Sprintf("%.4f", r.Confidence), "1", 0, "R", false, 0, "")
+                pdf.CellFormat(40, 6, r.Time.Format(time.RFC3339), "1", 0, "L", false, 0, "")
+                pdf.CellFormat(60, 6, evidenceText, "1", 0, "L", false, 0, "")
+                pdf.Ln(-1)</span>
+        }
+
+        <span class="cov8" title="1">return pdf.Output(w)</span>
+}
+
+func min(a, b int) int <span class="cov8" title="1">{
+        if a &lt; b </span><span class="cov8" title="1">{
+                return a
+        }</span>
+        <span class="cov8" title="1">return b</span>
+}
+
+func maxPerReportOrLen(maxPerReport, l int) int <span class="cov8" title="1">{
+        if maxPerReport &lt;= 0 </span><span class="cov8" title="1">{
+                return l
+        }</span>
+        <span class="cov8" title="1">if maxPerReport &lt; l </span><span class="cov8" title="1">{
+                return maxPerReport
+        }</span>
+        <span class="cov8" title="1">return l</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package export
+
+import (
+        "bufio"
+        "bytes"
+        "fmt"
+        "io"
+        "net"
+)
+
+// ExportViaConn sends progress messages over the connection and finally sends
+// the generated PDF. Protocol (text lines):
+// PROGRESS:&lt;msg&gt;\n
+// When PDF ready: BEGINPDF\n&lt;length&gt;\n&lt;binary bytes&gt;
+func ExportViaConn(conn net.Conn, reports []Report, embed bool, maxPerReport int) error <span class="cov8" title="1">{
+        if conn == nil </span><span class="cov8" title="1">{
+                return fmt.Errorf("nil conn")
+        }</span>
+        <span class="cov8" title="1">w := bufio.NewWriter(conn)
+        // notify started
+        fmt.Fprintln(w, "PROGRESS:started")
+        if err := w.Flush(); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">fmt.Fprintln(w, "PROGRESS:generating")
+        if err := w.Flush(); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        // generate PDF into buffer (no fetcher by default: treat evidence as local paths)
+        <span class="cov8" title="1">buf := &amp;bytes.Buffer{}
+        if err := ExportPDFEmbed(buf, reports, embed, maxPerReport, nil); err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        // send header
+        <span class="cov8" title="1">fmt.Fprintln(w, "BEGINPDF")
+        fmt.Fprintln(w, buf.Len())
+        if err := w.Flush(); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+
+        // send bytes
+        <span class="cov8" title="1">if _, err := io.Copy(conn, buf); err != nil </span><span class="cov8" title="1">{
+                return err
+        }</span>
+        <span class="cov8" title="1">return nil</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>

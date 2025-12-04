@@ -1,0 +1,8 @@
+{
+  "socket_ip": "127.0.0.1",
+  "socket_port": 5000,
+  "database_path": "~/.chickdb/chickdb.sqlite",
+  "video_width": 640,
+  "video_height": 480,
+  "backup_enabled": true
+}

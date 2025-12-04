@@ -1,0 +1,667 @@
+package main
+
+import (
+	"fmt"
+	"image/color"
+	"log"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/app"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/widget"
+)
+
+// Константы стиля
+const (
+	PrimaryColor = "#1565C0"
+	BGColor      = "#F5F5F5"
+	FontFamily   = "Sans"
+)
+
+// FyneApp управляет главным окном приложения
+type FyneApp struct {
+	app              fyne.App
+	mainWin          fyne.Window
+	screenMap        map[string]fyne.CanvasObject
+	currentSessionID int
+}
+
+// NewFyneApp создаёт новое приложение Fyne
+func NewFyneApp() *FyneApp {
+	fyneApp := app.NewWithID("com.chickdb.app")
+	fyneApp.Settings().SetTheme(NewCustomTheme())
+
+	return &FyneApp{
+		app:       fyneApp,
+		screenMap: make(map[string]fyne.CanvasObject),
+	}
+}
+
+// Run запускает приложение с экраном авторизации
+func (f *FyneApp) Run() {
+	f.mainWin = f.app.NewWindow("Определение пола цыплят на базе ИИ")
+	f.mainWin.Resize(fyne.NewSize(1024, 768))
+	f.mainWin.SetOnClosed(func() {
+		if f.currentSessionID > 0 {
+			Database.EndSession(f.currentSessionID)
+		}
+	})
+
+	// Показываем экран авторизации
+	f.mainWin.SetContent(f.createAuthScreen())
+	f.mainWin.ShowAndRun()
+}
+
+// createAuthScreen создаёт экран авторизации
+func (f *FyneApp) createAuthScreen() fyne.CanvasObject {
+	// Заголовок
+	title := canvas.NewText("Определение пола цыплят на базе ИИ", color.White)
+	title.TextSize = 24
+	title.TextStyle.Bold = true
+
+	// Поля ввода
+	usernameEntry := widget.NewEntry()
+	usernameEntry.SetPlaceHolder("Имя пользователя")
+	usernameEntry.Validator = func(s string) error {
+		if len(s) == 0 {
+			return fmt.Errorf("введите имя пользователя")
+		}
+		return nil
+	}
+
+	passwordEntry := widget.NewPasswordEntry()
+	passwordEntry.SetPlaceHolder("Пароль")
+	passwordEntry.Validator = func(s string) error {
+		if len(s) == 0 {
+			return fmt.Errorf("введите пароль")
+		}
+		return nil
+	}
+
+	// Кнопка входа
+	loginBtn := widget.NewButton("Вход", func() {
+		username := usernameEntry.Text
+		password := passwordEntry.Text
+
+		user, err := Database.GetUser(username, password)
+		if err != nil {
+			dialog.ShowError(err, f.mainWin)
+			return
+		}
+
+		CurrentUser = user
+
+		// Создаём новую сессию
+		sessionID, err := Database.CreateSession(user.UserID)
+		if err != nil {
+			dialog.ShowError(fmt.Errorf("ошибка создания сессии: %w", err), f.mainWin)
+			return
+		}
+
+		f.currentSessionID = sessionID
+		log.Printf("Пользователь %s вошёл, сессия: %d", username, sessionID)
+
+		// Переходим на главный экран
+		f.showScreen("home")
+	})
+
+	// Форма входа
+	form := container.NewVBox(
+		container.NewCenter(title),
+		widget.NewCard("Авторизация", "", container.NewVBox(
+			usernameEntry,
+			passwordEntry,
+			loginBtn,
+		)),
+	)
+
+	// Инструкция
+	infoLabel := canvas.NewText("Учётные данные по умолчанию: admin/admin", color.White)
+	infoLabel.TextSize = 12
+
+	// Фон
+	bgRect := canvas.NewRectangle(parseColor(PrimaryColor))
+	bgRect.SetMinSize(fyne.NewSize(1024, 768))
+
+	return container.NewStack(
+		bgRect,
+		container.NewCenter(container.NewVBox(
+			form,
+			widget.NewSeparator(),
+			container.NewCenter(infoLabel),
+		)),
+	)
+}
+
+// showScreen переключает на указанный экран
+func (f *FyneApp) showScreen(screenName string) {
+	var screen fyne.CanvasObject
+
+	switch screenName {
+	case "home":
+		screen = f.createHomeScreen()
+	case "dataset":
+		screen = f.createDatasetScreen()
+	case "stats":
+		screen = f.createStatsScreen()
+	case "report":
+		screen = f.createReportScreen()
+	case "map":
+		screen = f.createMapScreen()
+	case "settings":
+		screen = f.createSettingsScreen()
+	default:
+		return
+	}
+
+	f.screenMap[screenName] = screen
+	f.mainWin.SetContent(screen)
+}
+
+// createHomeScreen создаёт главный экран
+func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
+	// Заголовок
+	titleBar := f.createTitleBar()
+
+	// Видео
+	videoWidget := f.createVideoWidget()
+
+	// Показатели
+	genderLabel := canvas.NewText("ПОЛ: —", color.White)
+	genderLabel.TextSize = 20
+	genderLabel.TextStyle.Bold = true
+
+	probLabel := canvas.NewText("ВЕРОЯТНОСТЬ: —%", color.White)
+	probLabel.TextSize = 20
+	probLabel.TextStyle.Bold = true
+
+	statsContainer := container.NewVBox(
+		container.NewHBox(
+			genderLabel,
+			layout.NewSpacer(),
+			probLabel,
+		),
+	)
+
+	// Кнопки
+	datasetBtn := widget.NewButton("Выбор набора данных", func() {
+		f.showScreen("dataset")
+	})
+	datasetBtn.Importance = widget.MediumImportance
+
+	statsBtn := widget.NewButton("Отображение работы нейронной сети", func() {
+		f.showScreen("stats")
+	})
+	statsBtn.Importance = widget.MediumImportance
+
+	cameraBtn := widget.NewButton("Просмотр вида с камеры", func() {
+		f.showFullscreenCamera()
+	})
+	cameraBtn.Importance = widget.MediumImportance
+
+	mapBtn := widget.NewButton("Графический вид движения телеги", func() {
+		f.showScreen("map")
+	})
+	mapBtn.Importance = widget.MediumImportance
+
+	reportBtn := widget.NewButton("Просмотр отчета", func() {
+		f.showScreen("report")
+	})
+	reportBtn.Importance = widget.MediumImportance
+
+	websiteBtn := widget.NewButton("Переход на сайт", func() {
+		// Заглушка - в реальной версии открыла бы браузер
+		dialog.ShowInformation("Информация", "Открытие сайта...", f.mainWin)
+	})
+	websiteBtn.Importance = widget.LowImportance
+
+	buttonGrid := container.NewGridWithColumns(2,
+		datasetBtn,
+		statsBtn,
+		cameraBtn,
+		mapBtn,
+		reportBtn,
+		websiteBtn,
+	)
+
+	// Основной контент
+	content := container.NewBorder(
+		titleBar,   // top
+		buttonGrid, // bottom
+		nil, nil,   // left, right
+		container.NewVBox(
+			videoWidget,
+			statsContainer,
+		),
+	)
+
+	return container.NewStack(
+		canvas.NewRectangle(parseColor(BGColor)),
+		content,
+	)
+}
+
+// createDatasetScreen создаёт экран выбора датасета
+func (f *FyneApp) createDatasetScreen() fyne.CanvasObject {
+	titleBar := f.createTitleBarWithBack("home")
+
+	title := canvas.NewText("Выберите набор данных", color.White)
+	title.TextSize = 20
+	title.TextStyle.Bold = true
+
+	chickenBtn := widget.NewButton("DATASET цыплята", func() {
+		log.Println("Загрузка датасета цыплят...")
+		dialog.ShowInformation("Информация", "Датасет цыплят загружен", f.mainWin)
+		f.showScreen("home")
+	})
+	chickenBtn.Importance = widget.HighImportance
+
+	duckBtn := widget.NewButton("DATASET утята", func() {
+		log.Println("Загрузка датасета утят...")
+		dialog.ShowInformation("Информация", "Датасет утят загружен", f.mainWin)
+		f.showScreen("home")
+	})
+	duckBtn.Importance = widget.HighImportance
+
+	turkeyBtn := widget.NewButton("DATASET индюшки", func() {
+		log.Println("Загрузка датасета индюшек...")
+		dialog.ShowInformation("Информация", "Датасет индюшек загружен", f.mainWin)
+		f.showScreen("home")
+	})
+	turkeyBtn.Importance = widget.HighImportance
+
+	content := container.NewVBox(
+		container.NewCenter(title),
+		widget.NewSeparator(),
+		container.NewCenter(container.NewVBox(
+			chickenBtn,
+			duckBtn,
+			turkeyBtn,
+		)),
+	)
+
+	return container.NewBorder(
+		titleBar, nil, nil, nil,
+		content,
+	)
+}
+
+// createStatsScreen создаёт экран статистики
+func (f *FyneApp) createStatsScreen() fyne.CanvasObject {
+	titleBar := f.createTitleBarWithBack("home")
+
+	title := canvas.NewText("Отображение работы нейронной сети", color.White)
+	title.TextSize = 20
+	title.TextStyle.Bold = true
+
+	// Таблица результатов
+	resultsTable := widget.NewTable(
+		func() (int, int) { return 5, 4 }, // 5 строк, 4 столбца
+		func() fyne.CanvasObject {
+			return widget.NewLabel("cell")
+		},
+		func(i widget.TableCellID, o fyne.CanvasObject) {
+			label := o.(*widget.Label)
+			switch i.Col {
+			case 0:
+				label.SetText(fmt.Sprintf("ID %d", i.Row))
+			case 1:
+				if i.Row%2 == 0 {
+					label.SetText("male")
+				} else {
+					label.SetText("female")
+				}
+			case 2:
+				label.SetText(fmt.Sprintf("%.2f%%", float64(i.Row)*10+60))
+			case 3:
+				label.SetText("2025-12-04")
+			}
+		},
+	)
+	resultsTable.SetColumnWidth(0, 50)
+	resultsTable.SetColumnWidth(1, 80)
+	resultsTable.SetColumnWidth(2, 100)
+	resultsTable.SetColumnWidth(3, 120)
+
+	// Диаграммы (заглушка)
+	chartLabel := canvas.NewText("Круговые диаграммы (заглушка)", color.White)
+	chartLabel.TextSize = 14
+
+	mapBtn := widget.NewButton("Просмотр маршрута", func() {
+		f.showScreen("map")
+	})
+
+	content := container.NewVBox(
+		container.NewCenter(title),
+		widget.NewSeparator(),
+		widget.NewLabel("Последние результаты:"),
+		resultsTable,
+		widget.NewSeparator(),
+		container.NewCenter(chartLabel),
+		widget.NewSeparator(),
+		container.NewCenter(mapBtn),
+	)
+
+	return container.NewBorder(
+		titleBar, nil, nil, nil,
+		content,
+	)
+}
+
+// createReportScreen создаёт экран просмотра отчётов
+func (f *FyneApp) createReportScreen() fyne.CanvasObject {
+	titleBar := f.createTitleBarWithBack("home")
+
+	title := canvas.NewText("Просмотр отчёта", color.White)
+	title.TextSize = 20
+	title.TextStyle.Bold = true
+
+	// Фильтры
+	genderSelect := widget.NewSelect(
+		[]string{"Все", "male", "female"},
+		func(s string) {
+			log.Printf("Выбран пол: %s", s)
+		},
+	)
+	genderSelect.SetSelected("Все")
+
+	startDateEntry := widget.NewEntry()
+	startDateEntry.SetPlaceHolder("Начальная дата (YYYY-MM-DD)")
+
+	endDateEntry := widget.NewEntry()
+	endDateEntry.SetPlaceHolder("Конечная дата (YYYY-MM-DD)")
+
+	minProbEntry := widget.NewEntry()
+	minProbEntry.SetPlaceHolder("Мин. вероятность (0.0-1.0)")
+
+	maxProbEntry := widget.NewEntry()
+	maxProbEntry.SetPlaceHolder("Макс. вероятность (0.0-1.0)")
+
+	applyBtn := widget.NewButton("Применить фильтры", func() {
+		log.Printf("Применены фильтры: пол=%s, дата=%s-%s, вероятность=%s-%s",
+			genderSelect.Selected,
+			startDateEntry.Text,
+			endDateEntry.Text,
+			minProbEntry.Text,
+			maxProbEntry.Text,
+		)
+	})
+
+	// Таблица результатов
+	reportTable := widget.NewTable(
+		func() (int, int) { return 10, 5 },
+		func() fyne.CanvasObject {
+			return widget.NewLabel("cell")
+		},
+		func(i widget.TableCellID, o fyne.CanvasObject) {
+			label := o.(*widget.Label)
+			switch i.Col {
+			case 0:
+				label.SetText(fmt.Sprintf("%d", i.Row+1))
+			case 1:
+				label.SetText(fmt.Sprintf("ID %d", i.Row))
+			case 2:
+				if i.Row%2 == 0 {
+					label.SetText("male")
+				} else {
+					label.SetText("female")
+				}
+			case 3:
+				label.SetText(fmt.Sprintf("%.4f", float64(i.Row)*0.05+0.75))
+			case 4:
+				label.SetText("2025-12-04 10:30")
+			}
+		},
+	)
+
+	// Кнопки экспорта
+	pdfBtn := widget.NewButton("Отчет (PDF)", func() {
+		dialog.ShowInformation("Информация", "PDF отчет будет сгенерирован", f.mainWin)
+	})
+
+	printBtn := widget.NewButton("Печать", func() {
+		dialog.ShowInformation("Информация", "Отправка на печать...", f.mainWin)
+	})
+
+	csvBtn := widget.NewButton("Экспорт (CSV)", func() {
+		dialog.ShowInformation("Информация", "CSV файл будет сохранён", f.mainWin)
+	})
+
+	content := container.NewVBox(
+		container.NewCenter(title),
+		widget.NewSeparator(),
+		widget.NewCard("Фильтры", "", container.NewVBox(
+			genderSelect,
+			startDateEntry,
+			endDateEntry,
+			minProbEntry,
+			maxProbEntry,
+			applyBtn,
+		)),
+		widget.NewSeparator(),
+		widget.NewLabel("Все результаты:"),
+		reportTable,
+		widget.NewSeparator(),
+		container.NewHBox(
+			pdfBtn,
+			printBtn,
+			csvBtn,
+		),
+	)
+
+	return container.NewBorder(
+		titleBar, nil, nil, nil,
+		content,
+	)
+}
+
+// createMapScreen создаёт экран карты маршрута
+func (f *FyneApp) createMapScreen() fyne.CanvasObject {
+	titleBar := f.createTitleBarWithBack("home")
+
+	title := canvas.NewText("Графический вид движения телеги по маршруту", color.White)
+	title.TextSize = 20
+	title.TextStyle.Bold = true
+
+	// Заглушка карты
+	mapRect := canvas.NewRectangle(color.White)
+	mapRect.SetMinSize(fyne.NewSize(800, 500))
+
+	mapLabel := canvas.NewText("Карта маршрута (заглушка)", color.White)
+	mapLabel.TextSize = 16
+
+	content := container.NewVBox(
+		container.NewCenter(title),
+		widget.NewSeparator(),
+		container.NewCenter(container.NewStack(
+			mapRect,
+			container.NewCenter(mapLabel),
+		)),
+	)
+
+	return container.NewBorder(
+		titleBar, nil, nil, nil,
+		content,
+	)
+}
+
+// createSettingsScreen создаёт экран настроек
+func (f *FyneApp) createSettingsScreen() fyne.CanvasObject {
+	titleBar := f.createTitleBarWithBack("home")
+
+	title := canvas.NewText("Настройки", color.White)
+	title.TextSize = 20
+	title.TextStyle.Bold = true
+
+	// Сокет
+	ipEntry := widget.NewEntry()
+	ipEntry.SetText(AppConfig.SocketIP)
+	ipEntry.SetPlaceHolder("IP адрес")
+
+	portEntry := widget.NewEntry()
+	portEntry.SetText(fmt.Sprintf("%d", AppConfig.SocketPort))
+	portEntry.SetPlaceHolder("Порт")
+
+	// БД
+	dbPathEntry := widget.NewEntry()
+	dbPathEntry.SetText(AppConfig.DatabasePath)
+	dbPathEntry.SetPlaceHolder("Путь к БД")
+
+	// Резервное копирование
+	backupCheck := widget.NewCheck("Включить резервное копирование", func(b bool) {
+		AppConfig.SetBackupEnabled(b)
+	})
+	backupCheck.Checked = AppConfig.BackupEnabled
+
+	// Смена пароля
+	oldPassEntry := widget.NewPasswordEntry()
+	oldPassEntry.SetPlaceHolder("Старый пароль")
+
+	newPassEntry := widget.NewPasswordEntry()
+	newPassEntry.SetPlaceHolder("Новый пароль")
+
+	changePassBtn := widget.NewButton("Изменить пароль", func() {
+		if oldPassEntry.Text == "" || newPassEntry.Text == "" {
+			dialog.ShowError(fmt.Errorf("заполните оба поля"), f.mainWin)
+			return
+		}
+
+		err := Database.ChangePassword(CurrentUser.UserID, oldPassEntry.Text, newPassEntry.Text)
+		if err != nil {
+			dialog.ShowError(err, f.mainWin)
+			return
+		}
+
+		dialog.ShowInformation("Успех", "Пароль изменён", f.mainWin)
+		oldPassEntry.SetText("")
+		newPassEntry.SetText("")
+	})
+
+	// Сохранение настроек
+	saveBtn := widget.NewButton("Сохранить настройки", func() {
+		AppConfig.SocketIP = ipEntry.Text
+		port := 0
+		_, err := fmt.Sscanf(portEntry.Text, "%d", &port)
+		if err != nil {
+			dialog.ShowError(fmt.Errorf("неверный порт"), f.mainWin)
+			return
+		}
+		AppConfig.SocketPort = port
+		AppConfig.DatabasePath = dbPathEntry.Text
+
+		if err := AppConfig.Save(); err != nil {
+			dialog.ShowError(err, f.mainWin)
+			return
+		}
+
+		dialog.ShowInformation("Успех", "Настройки сохранены", f.mainWin)
+	})
+
+	content := container.NewVBox(
+		container.NewCenter(title),
+		widget.NewSeparator(),
+		widget.NewCard("Сокет", "", container.NewVBox(
+			widget.NewLabel("IP адрес:"),
+			ipEntry,
+			widget.NewLabel("Порт:"),
+			portEntry,
+		)),
+		widget.NewCard("База данных", "", container.NewVBox(
+			widget.NewLabel("Путь:"),
+			dbPathEntry,
+			backupCheck,
+		)),
+		widget.NewCard("Смена пароля", "", container.NewVBox(
+			oldPassEntry,
+			newPassEntry,
+			changePassBtn,
+		)),
+		widget.NewSeparator(),
+		container.NewCenter(saveBtn),
+	)
+
+	return container.NewBorder(
+		titleBar, nil, nil, nil,
+		content,
+	)
+}
+
+// createTitleBar создаёт верхнюю панель с кнопкой выхода
+func (f *FyneApp) createTitleBar() fyne.CanvasObject {
+	settingsBtn := widget.NewButton("⚙️ Настройки", func() {
+		f.showScreen("settings")
+	})
+	settingsBtn.Importance = widget.LowImportance
+
+	logoutBtn := widget.NewButton("🚪 Выход", func() {
+		if f.currentSessionID > 0 {
+			Database.EndSession(f.currentSessionID)
+		}
+		f.showScreen("home")
+		f.mainWin.SetContent(f.createAuthScreen())
+	})
+	logoutBtn.Importance = widget.HighImportance
+
+	return container.NewHBox(
+		settingsBtn,
+		layout.NewSpacer(),
+		logoutBtn,
+	)
+}
+
+// createTitleBarWithBack создаёт верхнюю панель с кнопкой возврата
+func (f *FyneApp) createTitleBarWithBack(backScreen string) fyne.CanvasObject {
+	backBtn := widget.NewButton("← Вернуться", func() {
+		f.showScreen(backScreen)
+	})
+	backBtn.Importance = widget.MediumImportance
+
+	return container.NewHBox(
+		backBtn,
+		layout.NewSpacer(),
+	)
+}
+
+// createVideoWidget создаёт виджет видео
+func (f *FyneApp) createVideoWidget() fyne.CanvasObject {
+	videoRect := canvas.NewRectangle(color.NRGBA{R: 50, G: 50, B: 50, A: 255})
+	videoRect.SetMinSize(fyne.NewSize(640, 480))
+
+	videoLabel := canvas.NewText("📷 Видео с камеры CSI", color.White)
+	videoLabel.TextSize = 18
+
+	return container.NewStack(
+		videoRect,
+		container.NewCenter(videoLabel),
+	)
+}
+
+// showFullscreenCamera показывает видео на весь экран
+func (f *FyneApp) showFullscreenCamera() {
+	fullscreenWin := f.app.NewWindow("Просмотр видео")
+	fullscreenWin.Resize(fyne.NewSize(1024, 768))
+
+	videoWidget := f.createVideoWidget()
+
+	closeBtn := widget.NewButton("Закрыть", func() {
+		fullscreenWin.Close()
+	})
+
+	content := container.NewBorder(
+		nil, closeBtn, nil, nil,
+		videoWidget,
+	)
+
+	fullscreenWin.SetContent(content)
+	fullscreenWin.Show()
+}
+
+// parseColor преобразует HEX цвет в color.Color
+func parseColor(hex string) color.Color {
+	var r, g, b uint8
+	fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b)
+	return color.NRGBA{R: r, G: g, B: b, A: 255}
+}
