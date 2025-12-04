@@ -25,7 +25,7 @@ func NewAIConnector(ip string, port int) *AIConnector {
 
 // Connect подключается к серверу ИИ
 func (ac *AIConnector) Connect() error {
-	addr := fmt.Sprintf("%s:%d", ac.ip, ac.port)
+	addr := net.JoinHostPort(ac.ip, fmt.Sprintf("%d", ac.port))
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	if err != nil {
 		return fmt.Errorf("ошибка подключения к %s: %w", addr, err)
