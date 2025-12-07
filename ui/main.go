@@ -2,23 +2,15 @@ package main
 
 import (
 	"log"
-	"os"
-	"path/filepath"
-)
 
-// Константы приложения
-const (
-	AppName    = "Определение пола цыплят на базе ИИ"
-	AppVersion = "1.0.0"
-	DBFileName = "chickdb.sqlite"
-	ConfigFile = "config.json"
+	db "jetson-chick-sexing/internal/database"
 )
 
 // Глобальные переменные приложения
 var (
-	AppConfig   *Config
-	Database    *DB
-	CurrentUser *User
+	AppConfig   *UIConfig
+	Database    *db.DB
+	CurrentUser *db.User
 )
 
 func init() {
@@ -27,28 +19,16 @@ func init() {
 }
 
 func main() {
-	// Определяем директорию для хранения данных
-	homeDir, err := os.UserHomeDir()
+	// Загружаем конфигурацию
+	config, err := NewUIConfig()
 	if err != nil {
-		log.Fatalf("Не удалось получить домашнюю директорию: %v", err)
+		log.Fatalf("Не удалось загрузить конфигурацию: %v", err)
 	}
-
-	appDataDir := filepath.Join(homeDir, ".chickdb")
-	if err := os.MkdirAll(appDataDir, 0755); err != nil {
-		log.Fatalf("Не удалось создать директорию приложения: %v", err)
-	}
-
-	// Инициализация конфигурации
-	configPath := filepath.Join(appDataDir, ConfigFile)
-	AppConfig = NewConfig(configPath)
-	if err := AppConfig.Load(); err != nil {
-		log.Printf("Не удалось загрузить конфигурацию: %v, используем значения по умолчанию", err)
-	}
+	AppConfig = config
 
 	// Инициализация базы данных
-	dbPath := filepath.Join(appDataDir, DBFileName)
 	var dbErr error
-	Database, dbErr = NewDB(dbPath)
+	Database, dbErr = db.NewDB(config.DBPath)
 	if dbErr != nil {
 		log.Fatalf("Не удалось инициализировать базу данных: %v", dbErr)
 	}

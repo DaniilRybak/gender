@@ -1,0 +1,7 @@
+{
+    "socket_host": "127.0.0.1",
+    "socket_port": 5000,
+    "db_path": "poultry.db",
+    "username": "admin",
+    "password_hash": ""
+}

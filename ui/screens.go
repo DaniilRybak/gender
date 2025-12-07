@@ -498,7 +498,7 @@ func (f *FyneApp) createSettingsScreen() fyne.CanvasObject {
 
 	// Сокет
 	ipEntry := widget.NewEntry()
-	ipEntry.SetText(AppConfig.SocketIP)
+	ipEntry.SetText(AppConfig.GetSocketIP())
 	ipEntry.SetPlaceHolder("IP адрес")
 
 	portEntry := widget.NewEntry()
@@ -507,7 +507,7 @@ func (f *FyneApp) createSettingsScreen() fyne.CanvasObject {
 
 	// БД
 	dbPathEntry := widget.NewEntry()
-	dbPathEntry.SetText(AppConfig.DatabasePath)
+	dbPathEntry.SetText(AppConfig.DBPath)
 	dbPathEntry.SetPlaceHolder("Путь к БД")
 
 	// Резервное копирование
@@ -542,7 +542,7 @@ func (f *FyneApp) createSettingsScreen() fyne.CanvasObject {
 
 	// Сохранение настроек
 	saveBtn := widget.NewButton("Сохранить настройки", func() {
-		AppConfig.SocketIP = ipEntry.Text
+		AppConfig.SetSocketIP(ipEntry.Text)
 		port := 0
 		_, err := fmt.Sscanf(portEntry.Text, "%d", &port)
 		if err != nil {
@@ -550,7 +550,7 @@ func (f *FyneApp) createSettingsScreen() fyne.CanvasObject {
 			return
 		}
 		AppConfig.SocketPort = port
-		AppConfig.DatabasePath = dbPathEntry.Text
+		AppConfig.DBPath = dbPathEntry.Text
 
 		if err := AppConfig.Save(); err != nil {
 			dialog.ShowError(err, f.mainWin)
