@@ -106,14 +106,11 @@ func TestExportCSV_SuccessAndEmpty(t *testing.T) {
 }
 
 func TestExportCSV_WriteError(t *testing.T) {
-	// fail immediately: make header write fail
 	fw := &failingWriter{failAfter: 0}
 	if err := ExportCSV(fw, []Report{{ID: "1"}}); err == nil {
 		t.Fatalf("expected error from ExportCSV when writer fails")
 	}
 
-	// fail deterministically when the row data is written: return error if
-	// the writer receives bytes containing the row's ID or name.
 	mw := &matchWriter{match: "x"}
 	if err := ExportCSV(mw, []Report{{ID: "1", Name: "x"}}); err == nil {
 		t.Fatalf("expected error from ExportCSV when row write fails")
@@ -133,12 +130,11 @@ func TestExportPDF_SuccessAndError(t *testing.T) {
 	if len(out) == 0 {
 		t.Fatalf("pdf output empty")
 	}
-	// PDF files start with %PDF
+
 	if !bytes.HasPrefix(out, []byte("%PDF")) {
 		t.Fatalf("pdf output does not start with %%PDF: %q", out[:8])
 	}
 
-	// simulate write failure
 	fw := &failingWriter{failAfter: 0}
 	if err := ExportPDF(fw, reports); err == nil {
 		t.Fatalf("expected error from ExportPDF when writer fails")
@@ -146,7 +142,7 @@ func TestExportPDF_SuccessAndError(t *testing.T) {
 }
 
 func TestExportPDFEmbed_WithImageServer(t *testing.T) {
-	// in-memory fetcher returning a tiny PNG (no HTTP)
+
 	img := []byte{137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 12, 73, 68, 65, 84, 8, 153, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 34, 68, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130}
 	fetcher := func(ref string) (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(img)), nil
@@ -164,20 +160,17 @@ func TestExportPDFEmbed_WithImageServer(t *testing.T) {
 }
 
 func TestExportViaConn_Protocol(t *testing.T) {
-	// use net.Pipe to simulate connection
 	c1, c2 := net.Pipe()
 	defer c1.Close()
 	defer c2.Close()
 
 	reports := []Report{{ID: "1", Name: "A", Gender: "m", Confidence: 0.5, Time: time.Now()}}
 
-	// server side
 	go func() {
 		_ = ExportViaConn(c1, reports, false, 0)
 		c1.Close()
 	}()
 
-	// client side: read lines until BEGINPDF, then read length and bytes
 	r := bufio.NewReader(c2)
 	line, _ := r.ReadString('\n')
 	if !strings.HasPrefix(line, "PROGRESS:started") {
@@ -208,7 +201,7 @@ func TestExportViaConn_Protocol(t *testing.T) {
 }
 
 func TestExportPDFEmbed_BadImageServerDoesNotFail(t *testing.T) {
-	// fetcher that returns error simulating bad remote
+
 	fetcher := func(ref string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("fetch error")
 	}
@@ -223,7 +216,7 @@ func TestExportPDFEmbed_BadImageServerDoesNotFail(t *testing.T) {
 }
 
 func TestExportPDFEmbed_BadURLDoesNotFail(t *testing.T) {
-	// use fetcher that errors
+
 	fetcher := func(ref string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("not found")
 	}
@@ -235,7 +228,7 @@ func TestExportPDFEmbed_BadURLDoesNotFail(t *testing.T) {
 }
 
 func TestExportPDFEmbed_MaxPerReportLimit(t *testing.T) {
-	// create temp PNG files
+
 	img := []byte{137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 12, 73, 68, 65, 84, 8, 153, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 34, 68, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130}
 	tmp1, err := os.CreateTemp("", "img1-*.png")
 	if err != nil {
@@ -273,7 +266,7 @@ func TestExportPDFEmbed_MaxPerReportLimit(t *testing.T) {
 }
 
 func TestExportPDFEmbed_MaxPerReportZero(t *testing.T) {
-	// maxPerReport=0, should use all
+
 	reports := []Report{{ID: "1", Name: "A", Gender: "m", Confidence: 0.5, Time: time.Now(), Evidence: []string{"a", "b"}}}
 	var b bytes.Buffer
 	if err := ExportPDFEmbed(&b, reports, false, 0, nil); err != nil {
@@ -285,7 +278,7 @@ func TestExportPDFEmbed_MaxPerReportZero(t *testing.T) {
 }
 
 func TestExportPDFEmbed_MaxPerReportGreaterThanLen(t *testing.T) {
-	// maxPerReport > len, should use len
+
 	reports := []Report{{ID: "1", Name: "A", Gender: "m", Confidence: 0.5, Time: time.Now(), Evidence: []string{"a"}}}
 	var b bytes.Buffer
 	if err := ExportPDFEmbed(&b, reports, false, 2, nil); err != nil {

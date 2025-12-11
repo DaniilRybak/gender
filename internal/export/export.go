@@ -26,8 +26,6 @@ type Report struct {
 	Evidence []string
 }
 
-// csvWrite is a package-level function variable to allow tests to stub
-// csv.Writer.Write behavior (e.g., to simulate errors).
 var csvWrite = func(w *csv.Writer, record []string) error {
 	return w.Write(record)
 }
@@ -48,7 +46,7 @@ func ExportCSV(w io.Writer, reports []Report) error {
 	if err := csvWrite(cw, header); err != nil {
 		return fmt.Errorf("write header: %w", err)
 	}
-	// flush header early so that failures during underlying writes are detected
+
 	if err := csvFlush(cw); err != nil {
 		return fmt.Errorf("flush header: %w", err)
 	}
@@ -65,35 +63,24 @@ func ExportCSV(w io.Writer, reports []Report) error {
 		if err := csvWrite(cw, row); err != nil {
 			return fmt.Errorf("write row: %w", err)
 		}
-		// allow detecting write errors that surface on flush
+
 		if err := csvFlush(cw); err != nil {
 			return fmt.Errorf("flush row: %w", err)
 		}
 	}
 
-	// csv.Writer uses buffered writing; Flush and check
 	if err := csvFlush(cw); err != nil {
 		return fmt.Errorf("flush: %w", err)
 	}
 	return nil
 }
 
-// ExportPDF writes a simple PDF table with the reports to the writer.
-// It produces a minimal readable PDF — tests will validate it starts with "%PDF".
-// Fetcher is a function that given an evidence identifier returns a ReadCloser with image bytes.
-// Implementations may open a local file, read from database, or perform network fetches —
-// but the export package itself does not perform HTTP requests by default.
 type Fetcher func(ref string) (io.ReadCloser, error)
 
 func ExportPDF(w io.Writer, reports []Report) error {
-	// default: no embedding, nil fetcher (uses file open)
 	return ExportPDFEmbed(w, reports, false, 0, nil)
 }
 
-// ExportPDFEmbed writes a PDF report; if embedImages==true it will attempt to
-// fetch and embed up to maxPerReport images from Report.Evidence for each report.
-// If maxPerReport <= 0, embed all evidence entries. If fetcher is nil, Report.Evidence
-// entries are interpreted as local file paths and opened with os.Open.
 func ExportPDFEmbed(w io.Writer, reports []Report, embedImages bool, maxPerReport int, fetcher Fetcher) error {
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.SetTitle("Reports", false)
@@ -114,21 +101,19 @@ func ExportPDFEmbed(w io.Writer, reports []Report, embedImages bool, maxPerRepor
 
 	pdf.SetFont("Arial", "", 9)
 
-	// helper to fetch and register image, returns image name or empty on fail
 	fetchAndRegister := func(ref string, idx int) (string, error) {
 		var rc io.ReadCloser
 		var err error
 		if fetcher != nil {
 			rc, err = fetcher(ref)
 		} else {
-			// default: treat ref as local file path
 			rc, err = os.Open(ref)
 		}
 		if err != nil {
 			return "", err
 		}
 		defer rc.Close()
-		// read into buffer
+
 		buf := &bytes.Buffer{}
 		_, err = io.Copy(buf, rc)
 		if err != nil {
@@ -136,7 +121,7 @@ func ExportPDFEmbed(w io.Writer, reports []Report, embedImages bool, maxPerRepor
 		}
 		name := fmt.Sprintf("img_%d_%d", time.Now().UnixNano(), idx)
 		reader := bytes.NewReader(buf.Bytes())
-		// detect image format
+
 		_, format, err := image.DecodeConfig(bytes.NewReader(buf.Bytes()))
 		imgType := "JPG"
 		if err == nil {
@@ -151,7 +136,6 @@ func ExportPDFEmbed(w io.Writer, reports []Report, embedImages bool, maxPerRepor
 	}
 
 	for ri, r := range reports {
-		// first, optionally embed images and create a short evidence text
 		evidenceText := strings.Join(r.Evidence, ";")
 		if embedImages && len(r.Evidence) > 0 {
 			limit := maxPerReport
@@ -163,7 +147,7 @@ func ExportPDFEmbed(w io.Writer, reports []Report, embedImages bool, maxPerRepor
 					break
 				}
 				if name, err := fetchAndRegister(url, ri*100+i); err == nil && name != "" {
-					// place image (best-effort); ignore placement errors
+
 					_ = pdf.RegisterImageOptionsReader(name, gofpdf.ImageOptions{ImageType: "JPG"}, bytes.NewReader([]byte{}))
 					pdf.ImageOptions(name, pdf.GetX(), pdf.GetY(), 15, 15, false, gofpdf.ImageOptions{}, 0, "")
 					pdf.SetX(pdf.GetX() + 16)

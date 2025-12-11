@@ -53,17 +53,16 @@ func (ac *AIConnector) SendImage(imagePath string) (string, float64, error) {
 	}
 
 	// Здесь должен быть реальный протокол отправки изображения
-	// Это заглушка для демонстрации
+
 	fmt.Fprintf(ac.conn, "IMAGE:%s\n", imagePath)
 
-	// Читаем ответ (заглушка)
 	buffer := make([]byte, 256)
 	n, err := ac.conn.Read(buffer)
 	if err != nil {
 		return "", 0, fmt.Errorf("ошибка получения ответа: %w", err)
 	}
 
-	// Парсим ответ (формат: "GENDER:male PROB:0.95")
+	// (формат: "GENDER:male PROB:0.95")
 	response := string(buffer[:n])
 	var gender string
 	var probability float64

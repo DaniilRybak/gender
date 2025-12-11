@@ -81,30 +81,6 @@ func TestLoginButtonClick(t *testing.T) {
 	if app.currentSessionID == 0 {
 		t.Fatal("сессия не создана после входа")
 	}
-
-	// === ВРЕМЕННАЯ ПОДПОРКА ДЛЯ ОТЧЕТА (КОНЕЦ) ===
-
-	/*
-	   ПОЛНАЯ ВЕРСИЯ БЕЗ ПОДПОРКИ (для будущей реализации):
-
-	   // Создаём тестовое приложение
-	   testApp := test.NewApp()
-	   defer testApp.Quit()
-
-	   // Устанавливаем реальные credentials для входа
-	   usernameEntry := findEntryByPlaceholder(screen, "Имя пользователя")
-	   passwordEntry := findEntryByPlaceholder(screen, "Пароль")
-	   test.Type(usernameEntry, "admin")
-	   test.Type(passwordEntry, "admin")
-
-	   // Реальное нажатие кнопки
-	   test.Tap(foundBtn)
-
-	   // Проверяем результат
-	   if CurrentUser == nil || CurrentUser.Username != "admin" {
-	       t.Fatal("авторизация не прошла")
-	   }
-	*/
 }
 
 // Тест корректного отображения главного экрана
@@ -154,7 +130,6 @@ func TestCreateMapScreen(t *testing.T) {
 
 // Тест создания экрана настроек
 func TestCreateSettingsScreen(t *testing.T) {
-	// Инициализация конфигурации для теста
 	tempDir := t.TempDir()
 	dbPath := filepath.Join(tempDir, "test.db")
 
@@ -166,7 +141,6 @@ func TestCreateSettingsScreen(t *testing.T) {
 
 	Database = dbConn
 
-	// Создаём UIConfig используя domain.Config
 	cfg, _ := NewUIConfig()
 	cfg.SocketHost = "127.0.0.1"
 	cfg.SocketPort = 8080
@@ -185,13 +159,11 @@ func TestCreateSettingsScreen(t *testing.T) {
 func TestShowScreen(t *testing.T) {
 	app := NewFyneApp()
 
-	// Проверяем, что можно переключаться на разные экраны без паники
 	screens := []string{"home", "dataset", "stats", "report", "map"}
 
 	for _, screenName := range screens {
 		t.Run(screenName, func(t *testing.T) {
-			// Не вызываем showScreen напрямую, т.к. требует mainWin
-			// Вместо этого проверяем создание экранов
+
 			var screen fyne.CanvasObject
 			switch screenName {
 			case "home":

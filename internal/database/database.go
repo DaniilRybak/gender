@@ -119,7 +119,6 @@ func (d *DB) initSchema() error {
 
 // initDefaultUser создаёт пользователя admin если его нет
 func (d *DB) initDefaultUser() error {
-	// Проверяем, есть ли пользователь admin
 	var count int
 	err := d.conn.QueryRow("SELECT COUNT(*) FROM Users WHERE Username = ?", "admin").Scan(&count)
 	if err != nil {
@@ -127,7 +126,6 @@ func (d *DB) initDefaultUser() error {
 	}
 
 	if count == 0 {
-		// Создаём пользователя admin с паролем admin
 		passwordHash := hashPassword("admin")
 		_, err := d.conn.Exec(
 			"INSERT INTO Users (Username, PasswordHash) VALUES (?, ?)",

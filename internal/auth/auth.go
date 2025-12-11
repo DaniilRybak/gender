@@ -11,11 +11,10 @@ var bcryptGenerate = bcrypt.GenerateFromPassword
 
 // Authenticator предоставляет простую in-memory реализацию авторизации.
 type Authenticator struct {
-	// users maps username -> passwordHash
 	users map[string]string
 }
 
-// New returns новый инстанс Authenticator.
+// New создаёт новый Authenticator.
 func New() *Authenticator {
 	return &Authenticator{users: make(map[string]string)}
 }

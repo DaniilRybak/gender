@@ -6,7 +6,7 @@ import "time"
 type Prediction struct {
 	ID           string    `json:"id"`
 	Timestamp    time.Time `json:"timestamp"`
-	ActualSex    string    `json:"ground_truth"` // пусто если нет эталона
+	ActualSex    string    `json:"ground_truth"`
 	PredictedSex string    `json:"predicted"`
 	Confidence   float64   `json:"confidence"` // 0..1
 	Meta         string    `json:"meta"`
@@ -21,5 +21,5 @@ type Metrics struct {
 	Accuracy             float64
 	AvgConfidenceCorrect float64
 	AvgConfidenceWrong   float64
-	Confusion            map[string]map[string]int // Confusion[ground][pred] = count
+	Confusion            map[string]map[string]int
 }

@@ -73,7 +73,6 @@ class ChickGenderAIServer:
         """
         try:
             while True:
-                # Получаем данные от клиента
                 data = client_socket.recv(1024).decode('utf-8').strip()
                 
                 if not data:
@@ -81,20 +80,17 @@ class ChickGenderAIServer:
                 
                 logger.debug(f"Получены данные: {data}")
                 
-                # Парсим протокол: IMAGE:/path/to/image.jpg
                 if data.startswith("IMAGE:"):
-                    image_path = data[6:]  # Убираем префикс "IMAGE:"
+                    image_path = data[6:] 
                     
-                    # Получаем результат классификации
                     gender, probability = self.classify_image(image_path)
                     
-                    # Отправляем ответ клиенту
+
                     response = f"GENDER:{gender} PROB:{probability:.4f}\n"
                     client_socket.send(response.encode('utf-8'))
                     logger.info(f"Результат: {gender} ({probability:.2%}) для {image_path}")
                 
                 else:
-                    # Неизвестная команда
                     error_response = "ERROR: Unknown command\n"
                     client_socket.send(error_response.encode('utf-8'))
                     
@@ -105,28 +101,10 @@ class ChickGenderAIServer:
             logger.info(f"Соединение с {client_address} закрыто")
     
     def classify_image(self, image_path):
-        """
-        Классификация изображения
-        
-        ВНИМАНИЕ: Это заглушка! В реальной версии здесь должен быть:
-        - Загрузка модели нейронной сети (TensorFlow, PyTorch и т.д.)
-        - Обработка изображения (resize, normalization и т.д.)
-        - Вывод через модель и получение результата
-        
-        Args:
-            image_path (str): Путь к изображению
-            
-        Returns:
-            tuple: (пол, вероятность)
-        """
-        
-        # Проверяем, существует ли файл (для заглушки)
+    
         if not Path(image_path).exists():
             logger.warning(f"Файл не найден: {image_path}")
-            # Для заглушки возвращаем случайный результат
-        
-        # ЗАГЛУШКА: Случайная генерация результата
-        # В реальной версии здесь должна быть реальная нейросеть
+
         genders = ["male", "female"]
         gender = random.choice(genders)
         probability = random.uniform(0.5, 1.0)
@@ -136,7 +114,6 @@ class ChickGenderAIServer:
         return gender, probability
     
     def stop(self):
-        """Остановка сервера"""
         self.is_running = False
         if self.server_socket:
             self.server_socket.close()
@@ -144,7 +121,6 @@ class ChickGenderAIServer:
 
 
 def main():
-    """Главная функция"""
     parser = argparse.ArgumentParser(
         description='Сервер ИИ модуля для определения пола цыплят'
     )

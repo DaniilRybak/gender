@@ -17,7 +17,7 @@ func ExportViaConn(conn net.Conn, reports []Report, embed bool, maxPerReport int
 		return fmt.Errorf("nil conn")
 	}
 	w := bufio.NewWriter(conn)
-	// notify started
+
 	fmt.Fprintln(w, "PROGRESS:started")
 	if err := w.Flush(); err != nil {
 		return err
@@ -28,7 +28,6 @@ func ExportViaConn(conn net.Conn, reports []Report, embed bool, maxPerReport int
 		return err
 	}
 
-	// generate PDF into buffer (no fetcher by default: treat evidence as local paths)
 	buf := &bytes.Buffer{}
 	if err := ExportPDFEmbed(buf, reports, embed, maxPerReport, nil); err != nil {
 		return err

@@ -18,7 +18,6 @@ type UIConfig struct {
 
 // NewUIConfig создаёт новый UIConfig из основной конфигурации
 func NewUIConfig() (*UIConfig, error) {
-	// Загружаем базовый конфиг
 	baseConfig, err := cfg.Get()
 	if err != nil {
 		return nil, err
@@ -28,7 +27,6 @@ func NewUIConfig() (*UIConfig, error) {
 		return nil, err
 	}
 
-	// Определяем путь для сохранения
 	homeDir, _ := os.UserHomeDir()
 	configPath := filepath.Join(homeDir, ".chickdb", "config.json")
 

@@ -7,7 +7,7 @@ set -e
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
 # Определяем пути
 DB_DIR="$HOME/.chickdb"
@@ -102,11 +102,9 @@ INSERT INTO Users (Username, PasswordHash) VALUES
 
 EOF
 
-# Проверяем, была ли БД создана успешно
 if [ -f "$DB_FILE" ]; then
     echo -e "${GREEN}✓ База данных инициализирована: $DB_FILE${NC}"
     
-    # Выводим информацию о таблицах
     echo ""
     echo "Таблицы в базе данных:"
     sqlite3 "$DB_FILE" ".tables"
