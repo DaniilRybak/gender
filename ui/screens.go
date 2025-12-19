@@ -160,6 +160,8 @@ func (f *FyneApp) showScreen(screenName string) {
 		screen = f.createMapScreen()
 	case "settings":
 		screen = f.createSettingsScreen()
+	case "camera":
+		screen = f.createCameraScreen()
 	default:
 		return
 	}
@@ -172,23 +174,85 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 
 	titleBar := f.createTitleBar()
 
-	videoWidget := f.createVideoWidget()
+	classifications, err := Database.GetClassifications(nil, nil, nil, nil, nil)
+	if err != nil {
+		log.Printf("Ошибка получения классификаций: %v", err)
+		classifications = []db.Classification{}
+	}
 
-	genderLabel := canvas.NewText("ПОЛ: —", color.Black)
-	genderLabel.TextSize = 20
-	genderLabel.TextStyle.Bold = true
+	maleCount := 0
+	femaleCount := 0
+	for _, c := range classifications {
+		if c.Gender == "male" {
+			maleCount++
+		} else {
+			femaleCount++
+		}
+	}
 
-	probLabel := canvas.NewText("ВЕРОЯТНОСТЬ: —%", color.Black)
-	probLabel.TextSize = 20
-	probLabel.TextStyle.Bold = true
-
-	statsContainer := container.NewVBox(
-		container.NewHBox(
-			genderLabel,
-			layout.NewSpacer(),
-			probLabel,
-		),
+	summaryLabel := canvas.NewText(
+		fmt.Sprintf("Всего анализов: %d | Самцов: %d | Самок: %d",
+			len(classifications), maleCount, femaleCount),
+		color.Black,
 	)
+	summaryLabel.TextSize = 16
+	summaryLabel.TextStyle.Bold = true
+
+	maxRows := 5
+	if len(classifications) < maxRows {
+		maxRows = len(classifications)
+	}
+
+	resultsTable := widget.NewTable(
+		func() (int, int) {
+			if maxRows == 0 {
+				return 1, 4
+			}
+			return maxRows + 1, 4
+		},
+		func() fyne.CanvasObject {
+			label := widget.NewLabel("cell")
+			label.TextStyle.Bold = false
+			return label
+		},
+		func(i widget.TableCellID, o fyne.CanvasObject) {
+			label := o.(*widget.Label)
+
+			if i.Row == 0 {
+				label.TextStyle.Bold = true
+				switch i.Col {
+				case 0:
+					label.SetText("ID")
+				case 1:
+					label.SetText("Пол")
+				case 2:
+					label.SetText("Вероятность")
+				case 3:
+					label.SetText("Время")
+				}
+				return
+			}
+
+			if i.Row-1 < len(classifications) {
+				c := classifications[i.Row-1]
+				label.TextStyle.Bold = false
+				switch i.Col {
+				case 0:
+					label.SetText(fmt.Sprintf("%d", c.ClassificationID))
+				case 1:
+					label.SetText(c.Gender)
+				case 2:
+					label.SetText(fmt.Sprintf("%.1f%%", c.Probability*100))
+				case 3:
+					label.SetText(c.Timestamp.Format("2006-01-02 15:04"))
+				}
+			}
+		},
+	)
+	resultsTable.SetColumnWidth(0, 50)
+	resultsTable.SetColumnWidth(1, 100)
+	resultsTable.SetColumnWidth(2, 120)
+	resultsTable.SetColumnWidth(3, 150)
 
 	// Кнопки
 	datasetBtn := widget.NewButton("Выбор набора данных", func() {
@@ -202,7 +266,7 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	statsBtn.Importance = widget.MediumImportance
 
 	cameraBtn := widget.NewButton("Просмотр вида с камеры", func() {
-		f.showFullscreenCamera()
+		f.showScreen("camera")
 	})
 	cameraBtn.Importance = widget.MediumImportance
 
@@ -231,15 +295,18 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 		websiteBtn,
 	)
 
-	// Основной контент
+	statsContent := container.NewVBox(
+		summaryLabel,
+		widget.NewSeparator(),
+		widget.NewLabel("Последние результаты:"),
+		resultsTable,
+	)
+
 	content := container.NewBorder(
 		titleBar,   // top
 		buttonGrid, // bottom
 		nil, nil,   // left, right
-		container.NewVBox(
-			videoWidget,
-			statsContainer,
-		),
+		statsContent,
 	)
 
 	return container.NewStack(
@@ -690,6 +757,18 @@ func (f *FyneApp) createTitleBarWithBack(backScreen string) fyne.CanvasObject {
 	return container.NewHBox(
 		backBtn,
 		layout.NewSpacer(),
+	)
+}
+
+// createCameraScreen создаёт экран просмотра видео
+func (f *FyneApp) createCameraScreen() fyne.CanvasObject {
+	titleBar := f.createTitleBarWithBack("home")
+
+	videoWidget := f.createVideoWidget()
+
+	return container.NewBorder(
+		titleBar, nil, nil, nil,
+		container.NewCenter(videoWidget),
 	)
 }
 
