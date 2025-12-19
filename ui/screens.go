@@ -305,10 +305,19 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	reportBtn.Importance = widget.MediumImportance
 
 	websiteBtn := widget.NewButton("Переход на сайт", func() {
-		// Заглушка - в реальной версии открыла бы браузер
 		dialog.ShowInformation("Информация", "Открытие сайта...", f.mainWin)
 	})
 	websiteBtn.Importance = widget.LowImportance
+
+	startBtn := widget.NewButton("Запуск системы", func() {
+		dialog.ShowInformation("Система", "Система запущена", f.mainWin)
+	})
+	startBtn.Importance = widget.HighImportance
+
+	stopBtn := widget.NewButton("Остановка", func() {
+		dialog.ShowInformation("Система", "Система остановлена", f.mainWin)
+	})
+	stopBtn.Importance = widget.HighImportance
 
 	buttonGrid := container.NewGridWithColumns(2,
 		datasetBtn,
@@ -325,10 +334,17 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 		tableCard,
 	)
 
+	rightControls := container.NewVBox(
+		startBtn,
+		stopBtn,
+		layout.NewSpacer(),
+	)
+
 	content := container.NewBorder(
-		titleBar,  
-		buttonGrid, 
-		nil, nil,
+		titleBar,
+		buttonGrid,
+		nil,
+		rightControls,
 		statsContent,
 	)
 
