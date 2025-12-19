@@ -254,6 +254,12 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	resultsTable.SetColumnWidth(2, 120)
 	resultsTable.SetColumnWidth(3, 150)
 
+	summaryCard := widget.NewCard("Итоги", "", container.NewVBox(
+		summaryLabel,
+	))
+
+	tableCard := widget.NewCard("Последние распознавания", "", resultsTable)
+
 	// Кнопки
 	datasetBtn := widget.NewButton("Выбор набора данных", func() {
 		f.showScreen("dataset")
@@ -296,10 +302,9 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	)
 
 	statsContent := container.NewVBox(
-		summaryLabel,
+		summaryCard,
 		widget.NewSeparator(),
-		widget.NewLabel("Последние результаты:"),
-		resultsTable,
+		tableCard,
 	)
 
 	content := container.NewBorder(
