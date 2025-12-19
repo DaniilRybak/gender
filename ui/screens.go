@@ -180,6 +180,17 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 		classifications = []db.Classification{}
 	}
 
+	demoData := false
+	if len(classifications) == 0 {
+		demoData = true
+		now := time.Now()
+		classifications = []db.Classification{
+			{ClassificationID: 1, Gender: "male", Probability: 0.91, Timestamp: now.Add(-10 * time.Minute)},
+			{ClassificationID: 2, Gender: "female", Probability: 0.87, Timestamp: now.Add(-5 * time.Minute)},
+			{ClassificationID: 3, Gender: "male", Probability: 0.94, Timestamp: now.Add(-2 * time.Minute)},
+		}
+	}
+
 	maleCount := 0
 	femaleCount := 0
 	for _, c := range classifications {
@@ -198,7 +209,7 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	summaryLabel.TextSize = 16
 	summaryLabel.TextStyle.Bold = true
 
-	maxRows := 5
+	maxRows := 12
 	if len(classifications) < maxRows {
 		maxRows = len(classifications)
 	}
@@ -254,13 +265,20 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	resultsTable.SetColumnWidth(2, 120)
 	resultsTable.SetColumnWidth(3, 150)
 
-	summaryCard := widget.NewCard("Итоги", "", container.NewVBox(
+	scroll := container.NewVScroll(resultsTable)
+	scroll.SetMinSize(fyne.NewSize(700, 360))
+
+	summarySubtitle := ""
+	if demoData {
+		summarySubtitle = "Показаны демо-данные"
+	}
+
+	summaryCard := widget.NewCard("Итоги", summarySubtitle, container.NewVBox(
 		summaryLabel,
 	))
 
-	tableCard := widget.NewCard("Последние распознавания", "", resultsTable)
+	tableCard := widget.NewCard("Последние распознавания", summarySubtitle, scroll)
 
-	// Кнопки
 	datasetBtn := widget.NewButton("Выбор набора данных", func() {
 		f.showScreen("dataset")
 	})
@@ -308,9 +326,9 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	)
 
 	content := container.NewBorder(
-		titleBar,   // top
-		buttonGrid, // bottom
-		nil, nil,   // left, right
+		titleBar,  
+		buttonGrid, 
+		nil, nil,
 		statsContent,
 	)
 
