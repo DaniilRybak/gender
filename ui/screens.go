@@ -328,23 +328,28 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 		websiteBtn,
 	)
 
-	statsContent := container.NewVBox(
-		summaryCard,
-		widget.NewSeparator(),
-		tableCard,
-	)
-
 	rightControls := container.NewVBox(
 		startBtn,
 		stopBtn,
 		layout.NewSpacer(),
 	)
 
+	tableWithControls := container.NewBorder(
+		nil, nil, nil, rightControls,
+		tableCard,
+	)
+
+	statsContent := container.NewVBox(
+		summaryCard,
+		widget.NewSeparator(),
+		tableWithControls,
+	)
+
 	content := container.NewBorder(
 		titleBar,
 		buttonGrid,
 		nil,
-		rightControls,
+		nil,
 		statsContent,
 	)
 
