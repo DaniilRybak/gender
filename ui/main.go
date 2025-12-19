@@ -11,6 +11,7 @@ var (
 	AppConfig   *UIConfig
 	Database    *db.DB
 	CurrentUser *db.User
+	Version     string = "dev"
 )
 
 func init() {
