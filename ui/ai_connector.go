@@ -1,17 +1,20 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 )
 
 // AIConnector управляет подключением к Python-модулю ИИ
 type AIConnector struct {
-	ip       string
-	port     int
-	conn     net.Conn
-	isActive bool
+	ip           string
+	port         int
+	conn         net.Conn
+	isActive     bool
+	listenerConn net.Conn
 }
 
 // NewAIConnector создаёт новый коннектор
@@ -74,4 +77,52 @@ func (ac *AIConnector) SendImage(imagePath string) (string, float64, error) {
 // IsConnected возвращает статус соединения
 func (ac *AIConnector) IsConnected() bool {
 	return ac.isActive
+}
+
+// ListenPush открывает отдельное соединение и слушает push-сообщения
+// Формат: "GENDER:<male|female> PROB:<prob>\n". Вызывает onMsg на каждое сообщение.
+func (ac *AIConnector) ListenPush(onMsg func(string, float64), stop <-chan struct{}) error {
+	addr := net.JoinHostPort(ac.ip, fmt.Sprintf("%d", ac.port))
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("ошибка подключения для push к %s: %w", addr, err)
+	}
+	ac.listenerConn = conn
+
+	go func() {
+		defer conn.Close()
+		r := bufio.NewReader(conn)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var gender string
+			var prob float64
+			// ожидаем формат GENDER:xxx PROB:yyy
+			_, _ = fmt.Sscanf(line, "GENDER:%s PROB:%f", &gender, &prob)
+			if gender != "" && prob > 0 {
+				onMsg(gender, prob)
+			}
+		}
+	}()
+
+	return nil
+}
+
+// StopListener завершает push соединение
+func (ac *AIConnector) StopListener() {
+	if ac.listenerConn != nil {
+		_ = ac.listenerConn.Close()
+		ac.listenerConn = nil
+	}
 }

@@ -4,9 +4,14 @@ import (
 	"fmt"
 	"image/color"
 	"log"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strconv"
 	"time"
 
 	db "jetson-chick-sexing/internal/database"
+	"jetson-chick-sexing/internal/export"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -19,10 +24,9 @@ import (
 
 // Константы стиля
 const (
-	PrimaryColor = "#1565C0"
-	BGColor      = "#F5F5F5"
-	FontFamily   = "Sans"
-	// HeaderTextColor управляет цветом локальных заголовков (например, "Авторизация")
+	PrimaryColor    = "#1565C0"
+	BGColor         = "#F5F5F5"
+	FontFamily      = "Sans"
 	HeaderTextColor = "#FFFFFF"
 )
 
@@ -31,12 +35,21 @@ type FyneApp struct {
 	app              fyne.App
 	mainWin          fyne.Window
 	screenMap        map[string]fyne.CanvasObject
+	currentScreen    string
 	currentSessionID int
 	loadedImage      *canvas.Image
 	videoContainer   *fyne.Container
 	videoFrames      []*canvas.Image
 	videoPlaying     bool
 	videoTicker      *time.Ticker
+	ai               *AIConnector
+	demoRunning      bool
+	demoStop         chan struct{}
+	pushRunning      bool
+	pushStop         chan struct{}
+	refreshTicker    *time.Ticker
+	localRunning     bool
+	localStop        chan struct{}
 }
 
 // requireRole проверяет, что у текущего пользователя есть нужная роль.
@@ -192,6 +205,7 @@ func (f *FyneApp) showScreen(screenName string) {
 	}
 
 	f.screenMap[screenName] = screen
+	f.currentScreen = screenName
 	f.mainWin.SetContent(screen)
 }
 
@@ -298,8 +312,12 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 		summarySubtitle = "Показаны демо-данные"
 	}
 
+	refreshBtn := widget.NewButton("Обновить", func() {
+		f.showScreen("home")
+	})
 	summaryCard := widget.NewCard("Итоги", summarySubtitle, container.NewVBox(
 		summaryLabel,
+		refreshBtn,
 	))
 
 	tableCard := widget.NewCard("Последние распознавания", summarySubtitle, scroll)
@@ -335,14 +353,43 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	websiteBtn.Importance = widget.LowImportance
 
 	startBtn := widget.NewButton("Запуск системы", func() {
-		dialog.ShowInformation("Система", "Система запущена", f.mainWin)
+		if f.demoRunning {
+			dialog.ShowInformation("Система", "Демо уже запущено", f.mainWin)
+			return
+		}
+		if CurrentUser == nil || f.currentSessionID == 0 {
+			dialog.ShowError(fmt.Errorf("войдите в систему прежде чем запускать"), f.mainWin)
+			return
+		}
+		f.startDemoClassification()
+		dialog.ShowInformation("Система", "Запущена демонстрация обработки изображений", f.mainWin)
 	})
 	startBtn.Importance = widget.HighImportance
 
 	stopBtn := widget.NewButton("Остановка", func() {
-		dialog.ShowInformation("Система", "Система остановлена", f.mainWin)
+		if !f.demoRunning {
+			dialog.ShowInformation("Система", "Демо не запущено", f.mainWin)
+			return
+		}
+		f.stopDemoClassification()
+		dialog.ShowInformation("Система", "Демонстрация остановлена", f.mainWin)
 	})
 	stopBtn.Importance = widget.HighImportance
+
+	localDemoBtn := widget.NewButton("Подписка ИИ", func() {
+		if f.localRunning {
+			f.stopLocalDemo()
+			dialog.ShowInformation("Система", "Подписка ИИ (демо) остановлена", f.mainWin)
+			return
+		}
+		if CurrentUser == nil || f.currentSessionID == 0 {
+			dialog.ShowError(fmt.Errorf("войдите в систему прежде чем запускать демо"), f.mainWin)
+			return
+		}
+		f.startLocalDemo(8 * time.Second)
+		dialog.ShowInformation("Система", "Подписка ИИ (демо) запущена", f.mainWin)
+	})
+	localDemoBtn.Importance = widget.MediumImportance
 
 	buttonGrid := container.NewGridWithColumns(2,
 		datasetBtn,
@@ -356,6 +403,7 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 	rightControls := container.NewVBox(
 		startBtn,
 		stopBtn,
+		localDemoBtn,
 		layout.NewSpacer(),
 	)
 
@@ -431,6 +479,9 @@ func (f *FyneApp) createDatasetScreen() fyne.CanvasObject {
 
 // createStatsScreen создаёт экран статистики
 func (f *FyneApp) createStatsScreen() fyne.CanvasObject {
+	refreshBtn := widget.NewButton("Обновить", func() {
+		f.showScreen("stats")
+	})
 	titleBar := f.createTitleBarWithBack("home")
 
 	title := canvas.NewText("Отображение работы нейронной сети", color.Black)
@@ -443,19 +494,17 @@ func (f *FyneApp) createStatsScreen() fyne.CanvasObject {
 		classifications = []db.Classification{}
 	}
 
-	// Ограничиваем количество строк для отображения
 	maxRows := 10
 	if len(classifications) < maxRows {
 		maxRows = len(classifications)
 	}
 
-	// Таблица результатов
 	resultsTable := widget.NewTable(
 		func() (int, int) {
 			if maxRows == 0 {
-				return 1, 4 // Хотя бы заголовок
+				return 1, 4
 			}
-			return maxRows + 1, 4 // +1 для заголовка
+			return maxRows + 1, 4
 		},
 		func() fyne.CanvasObject {
 			label := widget.NewLabel("cell")
@@ -465,7 +514,6 @@ func (f *FyneApp) createStatsScreen() fyne.CanvasObject {
 		func(i widget.TableCellID, o fyne.CanvasObject) {
 			label := o.(*widget.Label)
 
-			// Заголовок
 			if i.Row == 0 {
 				label.TextStyle.Bold = true
 				switch i.Col {
@@ -481,7 +529,6 @@ func (f *FyneApp) createStatsScreen() fyne.CanvasObject {
 				return
 			}
 
-			// Данные
 			if i.Row-1 < len(classifications) {
 				c := classifications[i.Row-1]
 				label.TextStyle.Bold = false
@@ -503,7 +550,9 @@ func (f *FyneApp) createStatsScreen() fyne.CanvasObject {
 	resultsTable.SetColumnWidth(2, 120)
 	resultsTable.SetColumnWidth(3, 150)
 
-	// Статистика
+	resultsScroll := container.NewVScroll(resultsTable)
+	resultsScroll.SetMinSize(fyne.NewSize(700, 360))
+
 	maleCount := 0
 	femaleCount := 0
 	for _, c := range classifications {
@@ -530,9 +579,10 @@ func (f *FyneApp) createStatsScreen() fyne.CanvasObject {
 		container.NewCenter(title),
 		widget.NewSeparator(),
 		container.NewCenter(statsLabel),
+		container.NewCenter(refreshBtn),
 		widget.NewSeparator(),
 		widget.NewLabel("Последние результаты:"),
-		resultsTable,
+		resultsScroll,
 		widget.NewSeparator(),
 		container.NewCenter(mapBtn),
 	)
@@ -551,7 +601,6 @@ func (f *FyneApp) createReportScreen() fyne.CanvasObject {
 	title.TextSize = 20
 	title.TextStyle.Bold = true
 
-	// Фильтры
 	genderSelect := widget.NewSelect(
 		[]string{"Все", "male", "female"},
 		func(s string) {
@@ -572,48 +621,190 @@ func (f *FyneApp) createReportScreen() fyne.CanvasObject {
 	maxProbEntry := widget.NewEntry()
 	maxProbEntry.SetPlaceHolder("Макс. вероятность (0.0-1.0)")
 
+	classifications, err := Database.GetClassifications(nil, nil, nil, nil, nil)
+	if err != nil {
+		log.Printf("Ошибка получения классификаций для отчёта: %v", err)
+		classifications = []db.Classification{}
+	}
+
+	resultsLabel := widget.NewLabel("Все результаты:")
+
+	var reportTable *widget.Table
+	var maxRows int
+
 	applyBtn := widget.NewButton("Применить фильтры", func() {
-		log.Printf("Применены фильтры: пол=%s, дата=%s-%s, вероятность=%s-%s",
-			genderSelect.Selected,
-			startDateEntry.Text,
-			endDateEntry.Text,
-			minProbEntry.Text,
-			maxProbEntry.Text,
+
+		var genderPtr *string
+		if genderSelect.Selected != "Все" && genderSelect.Selected != "" {
+			g := genderSelect.Selected
+			genderPtr = &g
+		}
+
+		var startPtr *time.Time
+		var endPtr *time.Time
+		if s := startDateEntry.Text; s != "" {
+			t, err := time.Parse("2006-01-02", s)
+			if err != nil {
+				dialog.ShowError(fmt.Errorf("некорректная начальная дата: %w", err), f.mainWin)
+				return
+			}
+			startPtr = &t
+		}
+		if s := endDateEntry.Text; s != "" {
+			t, err := time.Parse("2006-01-02", s)
+			if err != nil {
+				dialog.ShowError(fmt.Errorf("некорректная конечная дата: %w", err), f.mainWin)
+				return
+			}
+
+			tEnd := t.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+			endPtr = &tEnd
+		}
+
+		var minPtr *float64
+		var maxPtr *float64
+		if s := minProbEntry.Text; s != "" {
+			v, err := strconv.ParseFloat(s, 64)
+			if err != nil {
+				dialog.ShowError(fmt.Errorf("некорректная мин. вероятность: %w", err), f.mainWin)
+				return
+			}
+			if v < 0 {
+				v = 0
+			}
+			if v > 1 {
+				v = 1
+			}
+			minPtr = &v
+		}
+		if s := maxProbEntry.Text; s != "" {
+			v, err := strconv.ParseFloat(s, 64)
+			if err != nil {
+				dialog.ShowError(fmt.Errorf("некорректная макс. вероятность: %w", err), f.mainWin)
+				return
+			}
+			if v < 0 {
+				v = 0
+			}
+			if v > 1 {
+				v = 1
+			}
+			maxPtr = &v
+		}
+
+		filtered, err := Database.GetClassifications(genderPtr, startPtr, endPtr, minPtr, maxPtr)
+		if err != nil {
+			dialog.ShowError(fmt.Errorf("ошибка получения классификаций: %w", err), f.mainWin)
+			return
+		}
+		classifications = filtered
+
+		maxRows = 20
+		if len(classifications) < maxRows {
+			maxRows = len(classifications)
+		}
+
+		resultsLabel.SetText(fmt.Sprintf("Результаты: %d записей", len(classifications)))
+
+		reportTable.Refresh()
+		log.Printf("Применены фильтры: пол=%v, дата=%v-%v, вероятность=%v-%v (записей: %d)",
+			genderPtr,
+			startPtr,
+			endPtr,
+			minPtr,
+			maxPtr,
+			len(classifications),
 		)
 	})
 
-	// Таблица результатов
-	reportTable := widget.NewTable(
-		func() (int, int) { return 10, 5 },
+	maxRows = 20
+	if len(classifications) < maxRows {
+		maxRows = len(classifications)
+	}
+
+	reportTable = widget.NewTable(
+		func() (int, int) {
+			if maxRows == 0 {
+				return 1, 4
+			}
+			return maxRows + 1, 4
+		},
 		func() fyne.CanvasObject {
-			return widget.NewLabel("cell")
+			label := widget.NewLabel("cell")
+			label.TextStyle.Bold = false
+			return label
 		},
 		func(i widget.TableCellID, o fyne.CanvasObject) {
 			label := o.(*widget.Label)
-			switch i.Col {
-			case 0:
-				label.SetText(fmt.Sprintf("%d", i.Row+1))
-			case 1:
-				label.SetText(fmt.Sprintf("ID %d", i.Row))
-			case 2:
-				if i.Row%2 == 0 {
-					label.SetText("male")
-				} else {
-					label.SetText("female")
+
+			if i.Row == 0 {
+				label.TextStyle.Bold = true
+				switch i.Col {
+				case 0:
+					label.SetText("ID")
+				case 1:
+					label.SetText("Пол")
+				case 2:
+					label.SetText("Вероятность")
+				case 3:
+					label.SetText("Время")
 				}
-			case 3:
-				label.SetText(fmt.Sprintf("%.4f", float64(i.Row)*0.05+0.75))
-			case 4:
-				label.SetText("2025-12-04 10:30")
+				return
+			}
+
+			if i.Row-1 < len(classifications) {
+				c := classifications[i.Row-1]
+				label.TextStyle.Bold = false
+				switch i.Col {
+				case 0:
+					label.SetText(fmt.Sprintf("%d", c.ClassificationID))
+				case 1:
+					label.SetText(c.Gender)
+				case 2:
+					label.SetText(fmt.Sprintf("%.1f%%", c.Probability*100))
+				case 3:
+					label.SetText(c.Timestamp.Format("2006-01-02 15:04"))
+				}
 			}
 		},
 	)
 
-	// Кнопки экспорта
+	reportTable.SetColumnWidth(0, 50)
+	reportTable.SetColumnWidth(1, 100)
+	reportTable.SetColumnWidth(2, 120)
+	reportTable.SetColumnWidth(3, 150)
+
+	reportScroll := container.NewVScroll(reportTable)
+	reportScroll.SetMinSize(fyne.NewSize(700, 250))
+
 	pdfBtn := widget.NewButton("Отчет (PDF)", func() {
-		dialog.ShowInformation("Информация", "PDF отчет будет сгенерирован", f.mainWin)
+		pdfPath := filepath.Join(os.Getenv("HOME"), "Desktop", fmt.Sprintf("report_%d.pdf", time.Now().Unix()))
+
+		var reports []export.Report
+		for _, c := range classifications {
+			reports = append(reports, export.Report{
+				ID:         fmt.Sprintf("%d", c.ClassificationID),
+				Gender:     c.Gender,
+				Confidence: c.Probability,
+				Time:       c.Timestamp,
+			})
+		}
+
+		file, err := os.Create(pdfPath)
+		if err != nil {
+			dialog.ShowError(fmt.Errorf("ошибка создания PDF: %w", err), f.mainWin)
+			return
+		}
+		defer file.Close()
+
+		if err := export.ExportPDF(file, reports); err != nil {
+			dialog.ShowError(fmt.Errorf("ошибка генерации PDF: %w", err), f.mainWin)
+			return
+		}
+
+		dialog.ShowInformation("Успех", fmt.Sprintf("PDF сохранён: %s", pdfPath), f.mainWin)
 		if CurrentUser != nil {
-			_ = Database.LogAudit(&CurrentUser.UserID, "export_pdf", "report screen")
+			_ = Database.LogAudit(&CurrentUser.UserID, "export_pdf", pdfPath)
 		}
 	})
 
@@ -625,9 +816,33 @@ func (f *FyneApp) createReportScreen() fyne.CanvasObject {
 	})
 
 	csvBtn := widget.NewButton("Экспорт (CSV)", func() {
-		dialog.ShowInformation("Информация", "CSV файл будет сохранён", f.mainWin)
+		csvPath := filepath.Join(os.Getenv("HOME"), "Desktop", fmt.Sprintf("report_%d.csv", time.Now().Unix()))
+
+		var reports []export.Report
+		for _, c := range classifications {
+			reports = append(reports, export.Report{
+				ID:         fmt.Sprintf("%d", c.ClassificationID),
+				Gender:     c.Gender,
+				Confidence: c.Probability,
+				Time:       c.Timestamp,
+			})
+		}
+
+		file, err := os.Create(csvPath)
+		if err != nil {
+			dialog.ShowError(fmt.Errorf("ошибка создания CSV: %w", err), f.mainWin)
+			return
+		}
+		defer file.Close()
+
+		if err := export.ExportCSV(file, reports); err != nil {
+			dialog.ShowError(fmt.Errorf("ошибка генерации CSV: %w", err), f.mainWin)
+			return
+		}
+
+		dialog.ShowInformation("Успех", fmt.Sprintf("CSV сохранён: %s", csvPath), f.mainWin)
 		if CurrentUser != nil {
-			_ = Database.LogAudit(&CurrentUser.UserID, "export_csv", "report screen")
+			_ = Database.LogAudit(&CurrentUser.UserID, "export_csv", csvPath)
 		}
 	})
 
@@ -643,8 +858,8 @@ func (f *FyneApp) createReportScreen() fyne.CanvasObject {
 			applyBtn,
 		)),
 		widget.NewSeparator(),
-		widget.NewLabel("Все результаты:"),
-		reportTable,
+		resultsLabel,
+		reportScroll,
 		widget.NewSeparator(),
 		container.NewHBox(
 			pdfBtn,
@@ -667,7 +882,6 @@ func (f *FyneApp) createMapScreen() fyne.CanvasObject {
 	title.TextSize = 20
 	title.TextStyle.Bold = true
 
-	// Заглушка карты
 	mapRect := canvas.NewRectangle(color.White)
 	mapRect.SetMinSize(fyne.NewSize(800, 500))
 
@@ -697,7 +911,6 @@ func (f *FyneApp) createSettingsScreen() fyne.CanvasObject {
 	title.TextSize = 20
 	title.TextStyle.Bold = true
 
-	// Сокет
 	ipEntry := widget.NewEntry()
 	ipEntry.SetText(AppConfig.GetSocketIP())
 	ipEntry.SetPlaceHolder("IP адрес")
@@ -848,6 +1061,8 @@ func (f *FyneApp) createCameraScreen() fyne.CanvasObject {
 
 	videoWidget := f.createVideoWidget()
 
+	f.startCameraFileFeed()
+
 	return container.NewBorder(
 		titleBar, nil, nil, nil,
 		container.NewCenter(videoWidget),
@@ -859,7 +1074,7 @@ func (f *FyneApp) createVideoWidget() *fyne.Container {
 	videoRect := canvas.NewRectangle(color.NRGBA{R: 50, G: 50, B: 50, A: 255})
 	videoRect.SetMinSize(fyne.NewSize(640, 480))
 
-	videoLabel := canvas.NewText("📷 Видео с камеры CSI", color.White)
+	videoLabel := canvas.NewText("📷 Видео с камеры (демо)", color.White)
 	videoLabel.TextSize = 18
 
 	f.videoContainer = container.NewStack(
@@ -915,4 +1130,205 @@ func parseColor(hex string) color.Color {
 	var r, g, b uint8
 	fmt.Sscanf(hex, "#%02x%02x%02x", &r, &g, &b)
 	return color.NRGBA{R: r, G: g, B: b, A: 255}
+}
+
+// startDemoClassification запускает цикл обработки изображений из каталога photos_to_analyze
+func (f *FyneApp) startDemoClassification() {
+	f.demoStop = make(chan struct{})
+	f.demoRunning = true
+
+	f.ai = NewAIConnector(AppConfig.SocketHost, AppConfig.SocketPort)
+	if err := f.ai.Connect(); err != nil {
+		dialog.ShowError(fmt.Errorf("не удалось подключиться к ИИ: %w", err), f.mainWin)
+		f.demoRunning = false
+		close(f.demoStop)
+		return
+	}
+
+	imgDir := filepath.Join("photos_to_analyze")
+	entries, err := os.ReadDir(imgDir)
+	if err != nil {
+		dialog.ShowError(fmt.Errorf("не удалось прочитать каталог изображений: %w", err), f.mainWin)
+		f.demoRunning = false
+		_ = f.ai.Disconnect()
+		close(f.demoStop)
+		return
+	}
+
+	var files []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		ext := filepath.Ext(name)
+		switch ext {
+		case ".jpg", ".jpeg", ".png":
+			files = append(files, filepath.Join(imgDir, name))
+		}
+	}
+	if len(files) == 0 {
+		dialog.ShowInformation("Демо", "В каталоге photos_to_analyze нет изображений", f.mainWin)
+	}
+
+	go func() {
+		defer func() {
+			_ = f.ai.Disconnect()
+			f.demoRunning = false
+		}()
+		idx := 0
+		for {
+			select {
+			case <-f.demoStop:
+				return
+			default:
+			}
+			if len(files) == 0 {
+				time.Sleep(1 * time.Second)
+				continue
+			}
+			path := files[idx%len(files)]
+			gender, prob, err := f.ai.SendImage(path)
+			if err != nil {
+				log.Printf("ошибка ИИ ответа для %s: %v", path, err)
+			} else {
+				if err := Database.InsertClassification(f.currentSessionID, gender, prob); err != nil {
+					log.Printf("ошибка записи классификации: %v", err)
+				}
+			}
+			idx++
+			time.Sleep(700 * time.Millisecond)
+		}
+	}()
+	f.startAutoRefresh()
+}
+
+// stopDemoClassification останавливает цикл обработки
+func (f *FyneApp) stopDemoClassification() {
+	if f.demoStop != nil {
+		close(f.demoStop)
+	}
+	f.stopAutoRefreshIfIdle()
+}
+
+func (f *FyneApp) startPushSubscription() {
+	f.pushStop = make(chan struct{})
+	f.pushRunning = true
+
+	if f.ai == nil {
+		f.ai = NewAIConnector(AppConfig.SocketHost, AppConfig.SocketPort)
+	}
+
+	// Подписка на push: сохраняем каждое сообщение в БД
+	_ = f.ai.ListenPush(func(gender string, prob float64) {
+		_ = Database.InsertClassification(f.currentSessionID, gender, prob)
+	}, f.pushStop)
+	f.startAutoRefresh()
+}
+
+func (f *FyneApp) stopPushSubscription() {
+	if f.pushStop != nil {
+		close(f.pushStop)
+		f.pushStop = nil
+	}
+	if f.ai != nil {
+		f.ai.StopListener()
+	}
+	f.pushRunning = false
+	f.stopAutoRefreshIfIdle()
+}
+
+// startLocalDemo периодически вставляет случайные классификации в БД без сервера
+func (f *FyneApp) startLocalDemo(interval time.Duration) {
+	if interval <= 0 {
+		interval = 8 * time.Second
+	}
+	f.localStop = make(chan struct{})
+	f.localRunning = true
+	f.startAutoRefresh()
+	rand.Seed(time.Now().UnixNano())
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-f.localStop:
+				f.localRunning = false
+				f.stopAutoRefreshIfIdle()
+				return
+			case <-ticker.C:
+				gender := "female"
+				if rand.Intn(2) == 0 {
+					gender = "male"
+				}
+				prob := 0.5 + rand.Float64()*0.5
+				if err := Database.InsertClassification(f.currentSessionID, gender, prob); err != nil {
+					log.Printf("локальный демо: ошибка записи: %v", err)
+				}
+			}
+		}
+	}()
+}
+
+func (f *FyneApp) stopLocalDemo() {
+	if f.localStop != nil {
+		close(f.localStop)
+		f.localStop = nil
+	}
+}
+
+// startAutoRefresh периодически перерисовывает текущий экран (home/stats) для отображения новых данных
+func (f *FyneApp) startAutoRefresh() {
+	if f.refreshTicker != nil {
+		return
+	}
+	f.refreshTicker = time.NewTicker(2 * time.Second)
+	go func() {
+		for range f.refreshTicker.C {
+			if f.currentScreen == "home" || f.currentScreen == "stats" {
+				fyne.Do(func() { f.showScreen(f.currentScreen) })
+			}
+		}
+	}()
+}
+
+// stopAutoRefreshIfIdle останавливает автообновление, если ни демо, ни подписка не активны
+func (f *FyneApp) stopAutoRefreshIfIdle() {
+	if f.demoRunning || f.pushRunning || f.localRunning {
+		return
+	}
+	if f.refreshTicker != nil {
+		f.refreshTicker.Stop()
+		f.refreshTicker = nil
+	}
+}
+
+// startCameraFileFeed периодически читает файл кадра и обновляет виджет
+func (f *FyneApp) startCameraFileFeed() {
+	framePath := filepath.Join("tmp", "webcam.jpg")
+	_ = os.MkdirAll("tmp", 0o755)
+
+	f.videoPlaying = true
+	if f.videoTicker != nil {
+		f.videoTicker.Stop()
+	}
+	f.videoTicker = time.NewTicker(200 * time.Millisecond)
+	go func() {
+		for range f.videoTicker.C {
+			if !f.videoPlaying {
+				return
+			}
+			if _, err := os.Stat(framePath); err == nil {
+				img := canvas.NewImageFromFile(framePath)
+				img.FillMode = canvas.ImageFillOriginal
+				fyne.Do(func() {
+					f.videoContainer.Objects = []fyne.CanvasObject{
+						f.videoContainer.Objects[0],
+						container.NewCenter(img),
+					}
+					f.videoContainer.Refresh()
+				})
+			}
+		}
+	}()
 }

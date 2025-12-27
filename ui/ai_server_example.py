@@ -9,6 +9,8 @@ import json
 import logging
 import argparse
 import random
+import threading
+import time
 from pathlib import Path
 
 # Конфигурирование логирования
@@ -22,7 +24,7 @@ logger = logging.getLogger(__name__)
 class ChickGenderAIServer:
     """Сервер ИИ модуля для определения пола цыплят"""
     
-    def __init__(self, host='0.0.0.0', port=5000):
+    def __init__(self, host='0.0.0.0', port=5000, push=False, push_interval=8):
         """
         Инициализация сервера
         
@@ -34,6 +36,8 @@ class ChickGenderAIServer:
         self.port = port
         self.server_socket = None
         self.is_running = False
+        self.push = push
+        self.push_interval = max(1, int(push_interval))
     
     def start(self):
         """Запуск сервера"""
@@ -65,38 +69,62 @@ class ChickGenderAIServer:
     
     def handle_client(self, client_socket, client_address):
         """
-        Обработка клиента
-        
-        Args:
-            client_socket: TCP сокет клиента
-            client_address: Адрес клиента
+        Обработка клиента с поддержкой push-режима.
         """
+        stop_event = threading.Event()
+        push_thread = None
+
+        def push_loop():
+            while not stop_event.is_set():
+                gender = random.choice(["male", "female"])
+                probability = random.uniform(0.5, 1.0)
+                msg = f"GENDER:{gender} PROB:{probability:.4f}\n"
+                try:
+                    client_socket.sendall(msg.encode('utf-8'))
+                    logger.info(f"[PUSH] {msg.strip()} → {client_address}")
+                except Exception as e:
+                    logger.debug(f"push send error: {e}")
+                    break
+                time.sleep(self.push_interval)
+
         try:
+            # Запускаем push, если включен
+            if self.push:
+                push_thread = threading.Thread(target=push_loop, daemon=True)
+                push_thread.start()
+
+            client_socket.settimeout(1.0)
             while True:
-                data = client_socket.recv(1024).decode('utf-8').strip()
-                
+                try:
+                    data = client_socket.recv(1024)
+                except socket.timeout:
+                    # нет данных — продолжаем слушать
+                    continue
+
                 if not data:
                     break
-                
-                logger.debug(f"Получены данные: {data}")
-                
-                if data.startswith("IMAGE:"):
-                    image_path = data[6:] 
-                    
-                    gender, probability = self.classify_image(image_path)
-                    
 
+                text = data.decode('utf-8').strip()
+                logger.debug(f"Получены данные: {text}")
+
+                if text.startswith("IMAGE:"):
+                    image_path = text[6:]
+                    gender, probability = self.classify_image(image_path)
                     response = f"GENDER:{gender} PROB:{probability:.4f}\n"
-                    client_socket.send(response.encode('utf-8'))
+                    client_socket.sendall(response.encode('utf-8'))
                     logger.info(f"Результат: {gender} ({probability:.2%}) для {image_path}")
-                
                 else:
                     error_response = "ERROR: Unknown command\n"
-                    client_socket.send(error_response.encode('utf-8'))
-                    
+                    client_socket.sendall(error_response.encode('utf-8'))
         except Exception as e:
             logger.error(f"Ошибка при обработке клиента {client_address}: {e}")
         finally:
+            stop_event.set()
+            if push_thread:
+                try:
+                    push_thread.join(timeout=1.0)
+                except Exception:
+                    pass
             client_socket.close()
             logger.info(f"Соединение с {client_address} закрыто")
     
@@ -140,13 +168,24 @@ def main():
         action='store_true',
         help='Включить режим отладки'
     )
+    parser.add_argument(
+        '--push',
+        action='store_true',
+        help='Включить режим периодической отправки псевдо-данных'
+    )
+    parser.add_argument(
+        '--push-interval',
+        type=int,
+        default=8,
+        help='Интервал отправки псевдо-данных в секундах (по умолчанию: 8)'
+    )
     
     args = parser.parse_args()
     
     if args.debug:
         logging.getLogger().setLevel(logging.DEBUG)
     
-    server = ChickGenderAIServer(host=args.host, port=args.port)
+    server = ChickGenderAIServer(host=args.host, port=args.port, push=args.push, push_interval=args.push_interval)
     
     try:
         server.start()
