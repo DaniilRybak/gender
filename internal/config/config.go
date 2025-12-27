@@ -54,6 +54,10 @@ func Get() (*domain.Config, error) {
 		DBPath:     "poultry.db",
 		Username:   "admin",
 		Password:   "",
+		UseTLS:     false,
+		TLSCAPath:  "",
+		BackupDir:  "backups",
+		LogPath:    "logs/app.log",
 	}
 
 	if err := Save(cfg); err != nil {

@@ -4,7 +4,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"io"
 	"log"
+	"os"
+	"path/filepath"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -14,6 +17,7 @@ import (
 type User struct {
 	UserID   int
 	Username string
+	Role     string
 }
 
 // Session представляет сессию работы приложения
@@ -33,9 +37,19 @@ type Classification struct {
 	Timestamp        time.Time
 }
 
+// AuditLog фиксирует события безопасности
+type AuditLog struct {
+	AuditID   int
+	UserID    *int
+	Event     string
+	Meta      string
+	CreatedAt time.Time
+}
+
 // DB структура для работы с базой данных SQLite
 type DB struct {
-	conn *sql.DB
+	conn   *sql.DB
+	dbPath string
 }
 
 // NewDB создаёт новую базу данных или подключается к существующей
@@ -50,7 +64,7 @@ func NewDB(dbPath string) (*DB, error) {
 		return nil, fmt.Errorf("ошибка проверки соединения с БД: %w", err)
 	}
 
-	db := &DB{conn: conn}
+	db := &DB{conn: conn, dbPath: dbPath}
 
 	// Инициализируем схему БД
 	if err := db.initSchema(); err != nil {
@@ -71,7 +85,8 @@ func (d *DB) initSchema() error {
 	CREATE TABLE IF NOT EXISTS Users (
 		UserID INTEGER PRIMARY KEY AUTOINCREMENT,
 		Username TEXT NOT NULL UNIQUE,
-		PasswordHash TEXT NOT NULL
+		PasswordHash TEXT NOT NULL,
+		Role TEXT NOT NULL DEFAULT 'admin'
 	);
 
 	CREATE TABLE IF NOT EXISTS Sessions (
@@ -99,6 +114,17 @@ func (d *DB) initSchema() error {
 		FOREIGN KEY (ImageID) REFERENCES Images(ImageID) ON DELETE SET NULL
 	);
 
+	CREATE TABLE IF NOT EXISTS AuditLogs (
+		AuditID INTEGER PRIMARY KEY AUTOINCREMENT,
+		UserID INTEGER,
+		Event TEXT NOT NULL,
+		Meta TEXT,
+		CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE SET NULL
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_audit_user ON AuditLogs(UserID);
+
 	CREATE INDEX IF NOT EXISTS idx_session_id ON Classifications(SessionID);
 	CREATE INDEX IF NOT EXISTS idx_timestamp ON Classifications(Timestamp);
 	CREATE INDEX IF NOT EXISTS idx_gender ON Classifications(Gender);
@@ -113,8 +139,11 @@ func (d *DB) initSchema() error {
 	END;
 	`
 
-	_, err := d.conn.Exec(schema)
-	return err
+	if _, err := d.conn.Exec(schema); err != nil {
+		return err
+	}
+
+	return d.ensureRoleColumn()
 }
 
 // initDefaultUser создаёт пользователя admin если его нет
@@ -145,11 +174,12 @@ func (d *DB) initDefaultUser() error {
 func (d *DB) GetUser(username, password string) (*User, error) {
 	var userID int
 	var storedHash string
+	var role string
 
 	err := d.conn.QueryRow(
-		"SELECT UserID, PasswordHash FROM Users WHERE Username = ?",
+		"SELECT UserID, PasswordHash, Role FROM Users WHERE Username = ?",
 		username,
-	).Scan(&userID, &storedHash)
+	).Scan(&userID, &storedHash, &role)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("пользователь не найден")
@@ -165,6 +195,7 @@ func (d *DB) GetUser(username, password string) (*User, error) {
 	return &User{
 		UserID:   userID,
 		Username: username,
+		Role:     role,
 	}, nil
 }
 
@@ -217,6 +248,47 @@ func (d *DB) InsertClassification(sessionID int, gender string, probability floa
 		probability,
 	)
 	return err
+}
+
+// LogAudit пишет событие в таблицу аудита
+func (d *DB) LogAudit(userID *int, event, meta string) error {
+	_, err := d.conn.Exec(
+		"INSERT INTO AuditLogs (UserID, Event, Meta, CreatedAt) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+		userID,
+		event,
+		meta,
+	)
+	return err
+}
+
+// ListAudit возвращает последние N записей аудита
+func (d *DB) ListAudit(limit int) ([]AuditLog, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := d.conn.Query(
+		"SELECT AuditID, UserID, Event, Meta, CreatedAt FROM AuditLogs ORDER BY CreatedAt DESC LIMIT ?",
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var logs []AuditLog
+	for rows.Next() {
+		var l AuditLog
+		var uid sql.NullInt64
+		if err := rows.Scan(&l.AuditID, &uid, &l.Event, &l.Meta, &l.CreatedAt); err != nil {
+			return nil, err
+		}
+		if uid.Valid {
+			id := int(uid.Int64)
+			l.UserID = &id
+		}
+		logs = append(logs, l)
+	}
+	return logs, rows.Err()
 }
 
 // GetClassifications получает классификации по фильтрам
@@ -292,6 +364,91 @@ func (d *DB) GetSessionStats(sessionID int) (map[string]int, error) {
 // Close закрывает соединение с БД
 func (d *DB) Close() error {
 	return d.conn.Close()
+}
+
+// Backup creates a timestamped copy of the database file into destDir and verifies it can be opened.
+func (d *DB) Backup(destDir string) (string, error) {
+	if destDir == "" {
+		return "", fmt.Errorf("empty backup dir")
+	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return "", fmt.Errorf("mkdir backup: %w", err)
+	}
+
+	stamp := time.Now().Format("20060102-150405")
+	backupPath := filepath.Join(destDir, fmt.Sprintf("poultry-%s.db", stamp))
+
+	if err := copyFile(d.dbPath, backupPath); err != nil {
+		return "", fmt.Errorf("copy backup: %w", err)
+	}
+
+	if err := d.verifyBackup(backupPath); err != nil {
+		return "", fmt.Errorf("verify backup: %w", err)
+	}
+
+	return backupPath, nil
+}
+
+func (d *DB) verifyBackup(path string) error {
+	conn, err := sql.Open("sqlite3", path)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return conn.Ping()
+}
+
+func copyFile(src, dst string) error {
+	srcFile, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer srcFile.Close()
+
+	dstFile, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer dstFile.Close()
+
+	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		return err
+	}
+
+	return dstFile.Sync()
+}
+
+// ensureRoleColumn гарантирует наличие столбца Role в Users для существующих БД.
+func (d *DB) ensureRoleColumn() error {
+	rows, err := d.conn.Query("PRAGMA table_info(Users)")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	roleExists := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == "Role" {
+			roleExists = true
+			break
+		}
+	}
+
+	if roleExists {
+		return nil
+	}
+
+	if _, err := d.conn.Exec("ALTER TABLE Users ADD COLUMN Role TEXT NOT NULL DEFAULT 'admin'"); err != nil {
+		return fmt.Errorf("add role column: %w", err)
+	}
+	return nil
 }
 
 // hashPassword хеширует пароль

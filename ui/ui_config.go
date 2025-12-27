@@ -77,6 +77,10 @@ func (u *UIConfig) Save() error {
 		"db_path":        u.DBPath,
 		"username":       u.Username,
 		"backup_enabled": u.BackupEnabled,
+		"use_tls":        u.UseTLS,
+		"tls_ca_path":    u.TLSCAPath,
+		"backup_dir":     u.BackupDir,
+		"log_path":       u.LogPath,
 	}
 
 	jsonData, err := json.MarshalIndent(data, "", "  ")

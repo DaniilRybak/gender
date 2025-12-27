@@ -11,6 +11,10 @@ type Config struct {
 	DBPath     string `json:"db_path"`
 	Username   string `json:"username"`
 	Password   string `json:"password_hash"`
+	UseTLS     bool   `json:"use_tls"`
+	TLSCAPath  string `json:"tls_ca_path"`
+	BackupDir  string `json:"backup_dir"`
+	LogPath    string `json:"log_path"`
 }
 
 func (c *Config) Address() string {
@@ -29,6 +33,9 @@ func (c *Config) Validate() error {
 	}
 	if c.DBPath == "" {
 		return errors.New("db path is empty")
+	}
+	if c.UseTLS && c.TLSCAPath == "" {
+		return errors.New("tls ca path is empty while tls enabled")
 	}
 	return nil
 }

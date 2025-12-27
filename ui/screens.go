@@ -39,6 +39,21 @@ type FyneApp struct {
 	videoTicker      *time.Ticker
 }
 
+// requireRole проверяет, что у текущего пользователя есть нужная роль.
+func (f *FyneApp) requireRole(allowed ...string) bool {
+	if CurrentUser == nil {
+		dialog.ShowError(fmt.Errorf("необходимо войти"), f.mainWin)
+		return false
+	}
+	for _, role := range allowed {
+		if CurrentUser.Role == role {
+			return true
+		}
+	}
+	dialog.ShowError(fmt.Errorf("недостаточно прав (требуется: %v)", allowed), f.mainWin)
+	return false
+}
+
 // NewFyneApp создаёт новое приложение Fyne
 func NewFyneApp() *FyneApp {
 	fyneApp := app.NewWithID("com.chickdb.app")
@@ -110,6 +125,7 @@ func (f *FyneApp) createAuthScreen() fyne.CanvasObject {
 
 		f.currentSessionID = sessionID
 		log.Printf("Пользователь %s вошёл, сессия: %d", username, sessionID)
+		_ = Database.LogAudit(&user.UserID, "login", fmt.Sprintf("role=%s", user.Role))
 
 		f.showScreen("home")
 	})
@@ -153,12 +169,21 @@ func (f *FyneApp) showScreen(screenName string) {
 	case "dataset":
 		screen = f.createDatasetScreen()
 	case "stats":
+		if !f.requireRole("admin", "analyst") {
+			return
+		}
 		screen = f.createStatsScreen()
 	case "report":
+		if !f.requireRole("admin") {
+			return
+		}
 		screen = f.createReportScreen()
 	case "map":
 		screen = f.createMapScreen()
 	case "settings":
+		if !f.requireRole("admin") {
+			return
+		}
 		screen = f.createSettingsScreen()
 	case "camera":
 		screen = f.createCameraScreen()
@@ -587,14 +612,23 @@ func (f *FyneApp) createReportScreen() fyne.CanvasObject {
 	// Кнопки экспорта
 	pdfBtn := widget.NewButton("Отчет (PDF)", func() {
 		dialog.ShowInformation("Информация", "PDF отчет будет сгенерирован", f.mainWin)
+		if CurrentUser != nil {
+			_ = Database.LogAudit(&CurrentUser.UserID, "export_pdf", "report screen")
+		}
 	})
 
 	printBtn := widget.NewButton("Печать", func() {
 		dialog.ShowInformation("Информация", "Отправка на печать...", f.mainWin)
+		if CurrentUser != nil {
+			_ = Database.LogAudit(&CurrentUser.UserID, "print", "report screen")
+		}
 	})
 
 	csvBtn := widget.NewButton("Экспорт (CSV)", func() {
 		dialog.ShowInformation("Информация", "CSV файл будет сохранён", f.mainWin)
+		if CurrentUser != nil {
+			_ = Database.LogAudit(&CurrentUser.UserID, "export_csv", "report screen")
+		}
 	})
 
 	content := container.NewVBox(
@@ -703,6 +737,7 @@ func (f *FyneApp) createSettingsScreen() fyne.CanvasObject {
 		}
 
 		dialog.ShowInformation("Успех", "Пароль изменён", f.mainWin)
+		_ = Database.LogAudit(&CurrentUser.UserID, "change_password", "user requested password change")
 		oldPassEntry.SetText("")
 		newPassEntry.SetText("")
 	})
@@ -776,6 +811,9 @@ func (f *FyneApp) createTitleBar() fyne.CanvasObject {
 	logoutBtn := widget.NewButton("Выход", func() {
 		if f.currentSessionID > 0 {
 			Database.EndSession(f.currentSessionID)
+		}
+		if CurrentUser != nil {
+			_ = Database.LogAudit(&CurrentUser.UserID, "logout", "user initiated logout")
 		}
 		f.showScreen("home")
 		f.mainWin.SetContent(f.createAuthScreen())
