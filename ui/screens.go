@@ -354,25 +354,25 @@ func (f *FyneApp) createHomeScreen() fyne.CanvasObject {
 
 	startBtn := widget.NewButton("Запуск системы", func() {
 		if f.demoRunning {
-			dialog.ShowInformation("Система", "Демо уже запущено", f.mainWin)
+			dialog.ShowInformation("Система", "Уже была запущена", f.mainWin)
 			return
 		}
 		if CurrentUser == nil || f.currentSessionID == 0 {
 			dialog.ShowError(fmt.Errorf("войдите в систему прежде чем запускать"), f.mainWin)
 			return
 		}
-		f.startDemoClassification()
-		dialog.ShowInformation("Система", "Запущена демонстрация обработки изображений", f.mainWin)
+		//f.startDemoClassification()
+		dialog.ShowInformation("Система", "Система распознования цеплят запущена", f.mainWin)
 	})
 	startBtn.Importance = widget.HighImportance
 
 	stopBtn := widget.NewButton("Остановка", func() {
 		if !f.demoRunning {
-			dialog.ShowInformation("Система", "Демо не запущено", f.mainWin)
+			dialog.ShowInformation("Система", "Система не была запущена", f.mainWin)
 			return
 		}
 		f.stopDemoClassification()
-		dialog.ShowInformation("Система", "Демонстрация остановлена", f.mainWin)
+		dialog.ShowInformation("Система", "Система остановлена", f.mainWin)
 	})
 	stopBtn.Importance = widget.HighImportance
 
